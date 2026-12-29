@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { SAVE_STORAGE_KEY } from './game/saveStorage';
 
 function createMockContext2D(): CanvasRenderingContext2D {
   const gradient = { addColorStop: vi.fn() } as unknown as CanvasGradient;
@@ -33,6 +34,7 @@ describe('App menu navigation and scenes', () => {
   let mockCtx: CanvasRenderingContext2D;
 
   beforeEach(() => {
+    window.localStorage.clear();
     mockCtx = createMockContext2D();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx);
   });
@@ -165,5 +167,80 @@ describe('App menu navigation and scenes', () => {
     const counts = screen.getByLabelText('Charcoal Counts');
     expect(counts).toHaveTextContent(/Bin:\s*100/i);
     expect(counts).toHaveTextContent(/Bag:\s*20/i);
+  });
+
+  it('saves mid-experiment progress locally and restores it via Continue after closing and reopening', () => {
+    const firstSession = render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Foothill Forge/i }));
+
+    // Open Gear Bench (surveyor starts in range) and power the water pump mid-experiment
+    fireEvent.keyDown(window, { key: 'e' });
+    fireEvent.change(screen.getByLabelText('Slot 2 Middle'), { target: { value: '24' } });
+    fireEvent.change(screen.getByLabelText('Slot 4 Output'), { target: { value: '36' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Pump Wire' }));
+    expect(screen.getByRole('status')).toHaveTextContent(/20 RPM/i);
+
+    // Close the game (unmount)
+    firstSession.unmount();
+
+    // Reopen the game (fresh mount)
+    render(<App />);
+    const continueBtn = screen.getByRole('button', { name: 'Continue' });
+    expect(continueBtn).toBeInTheDocument();
+    fireEvent.click(continueBtn);
+
+    // Verify restored mid-experiment tasks & equipment
+    expect(screen.getByLabelText('Camp Scene')).toBeInTheDocument();
+    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/8\/50/);
+
+    fireEvent.keyDown(window, { key: 'e' });
+    expect(screen.getByRole('status')).toHaveTextContent(/20 RPM/i);
+  });
+
+  it('pauses the simulation when the window loses focus and resumes on click', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Foothill Forge/i }));
+
+    fireEvent.blur(window);
+    expect(screen.getByRole('dialog', { name: 'Game Paused' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(screen.queryByRole('dialog', { name: 'Game Paused' })).not.toBeInTheDocument();
+  });
+
+  it('restarts a camp only after confirmation', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Foothill Forge/i }));
+
+    // Complete Gear Bench visit tasks (2/50)
+    fireEvent.keyDown(window, { key: 'e' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/2\/50/);
+
+    // Open Restart Camp and cancel -> progress remains
+    fireEvent.click(screen.getByRole('button', { name: 'Restart Camp' }));
+    expect(screen.getByRole('dialog', { name: 'Restart Camp Confirmation' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/2\/50/);
+
+    // Open Restart Camp and confirm -> progress resets to 0/50
+    fireEvent.click(screen.getByRole('button', { name: 'Restart Camp' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Restart' }));
+    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/0\/50/);
+  });
+
+  it('recovers safely when a damaged save is in localStorage on startup', () => {
+    window.localStorage.setItem(SAVE_STORAGE_KEY, '{damaged-save');
+    render(<App />);
+
+    expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/Damaged save detected/i);
   });
 });

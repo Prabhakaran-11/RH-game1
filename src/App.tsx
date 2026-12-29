@@ -4,8 +4,8 @@ import { HeatDial } from './components/HeatDial';
 import { SurveyNotebookPanel } from './components/SurveyNotebookPanel';
 import { ThermometerPanel } from './components/ThermometerPanel';
 import {
-  AirflowLevel,
   CampProgressState,
+  AirflowLevel,
   HOPPER_MAX_CHARCOAL,
   INITIAL_WATER_TANK_ML,
   TUBE_MAX_ML,
@@ -40,6 +40,11 @@ import {
 } from './game/campProgress';
 import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/hypsometry';
+import {
+  LoadSaveResult,
+  loadGameState,
+  saveGameState,
+} from './game/saveStorage';
 import {
   SurveyorInput,
   SurveyorState,
@@ -96,16 +101,35 @@ const STATION_DESCRIPTIONS: Record<StationId, string> = {
 };
 
 export function App() {
+  const initialLoadRef = useRef<LoadSaveResult | null>(null);
+  if (initialLoadRef.current === null) {
+    initialLoadRef.current = loadGameState();
+  }
+  const initialSave = initialLoadRef.current.save;
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const surveyorRef = useRef<SurveyorState>(createInitialSurveyor());
   const inputRef = useRef<SurveyorInput>({ left: false, right: false, jump: false });
 
   const [screen, setScreen] = useState<Screen>('title');
-  const [selectedCamp, setSelectedCamp] = useState<CampId>('foothill-forge');
-  const [highRidgeUnlocked, setHighRidgeUnlocked] = useState<boolean>(false);
+  const [selectedCamp, setSelectedCamp] = useState<CampId>(
+    initialSave?.selectedCamp ?? 'foothill-forge'
+  );
+  const [highRidgeUnlocked, setHighRidgeUnlocked] = useState<boolean>(
+    initialSave?.highRidgeUnlocked ?? false
+  );
+  const [bestStars, setBestStars] = useState<Record<CampId, 0 | 1 | 2 | 3>>(
+    initialSave?.bestStars ?? { 'foothill-forge': 0, 'high-ridge-hearth': 0 }
+  );
+  const [hasSave, setHasSave] = useState<boolean>(initialSave !== null);
+  const [saveRecoveryNotice, setSaveRecoveryNotice] = useState<boolean>(
+    initialLoadRef.current.recoveredFromCorruption
+  );
   const [activeStation, setActiveStation] = useState<WorkshopStation | null>(null);
-  const [campProgress, setCampProgress] = useState<CampProgressState>(() =>
-    createInitialCampProgress()
+  const [isPaused, setIsPaused] = useState<boolean>(false);
+  const [confirmRestartOpen, setConfirmRestartOpen] = useState<boolean>(false);
+  const [campProgress, setCampProgress] = useState<CampProgressState>(
+    () => initialSave?.campProgress ?? createInitialCampProgress()
   );
   const [settings, setSettings] = useState<GameSettings>({
     soundEnabled: true,
@@ -115,25 +139,96 @@ export function App() {
 
   const activeStationRef = useRef<WorkshopStation | null>(null);
   activeStationRef.current = activeStation;
+  const isPausedRef = useRef<boolean>(false);
+  isPausedRef.current = isPaused || confirmRestartOpen;
 
-  // Reset surveyor, progress, and close panels whenever entering the camp scene
+  const persistProgress = (
+    nextProgress: CampProgressState,
+    camp: CampId = selectedCamp,
+    unlocked: boolean = highRidgeUnlocked,
+    stars: Record<CampId, 0 | 1 | 2 | 3> = bestStars
+  ) => {
+    const saved = saveGameState({
+      selectedCamp: camp,
+      highRidgeUnlocked: unlocked,
+      bestStars: stars,
+      campProgress: nextProgress,
+    });
+    if (saved) {
+      setHasSave(true);
+    }
+  };
+
+  const updateCampMilestone = (
+    updater: (prev: CampProgressState) => CampProgressState
+  ) => {
+    setCampProgress((prev) => {
+      const next = updater(prev);
+      let nextUnlocked = highRidgeUnlocked;
+      let nextStars = bestStars;
+      if (next.highRidgeUnlocked && !highRidgeUnlocked) {
+        nextUnlocked = true;
+        setHighRidgeUnlocked(true);
+      }
+      if (next.examReport && next.examReport.stars > bestStars[selectedCamp]) {
+        nextStars = { ...bestStars, [selectedCamp]: next.examReport.stars };
+        setBestStars(nextStars);
+      }
+      persistProgress(next, selectedCamp, nextUnlocked, nextStars);
+      return next;
+    });
+  };
+
+  // Reset transient UI state (station panel, pause, restart modal) when entering camp
   useEffect(() => {
     if (screen === 'camp') {
       surveyorRef.current = createInitialSurveyor();
       inputRef.current = { left: false, right: false, jump: false };
       setActiveStation(null);
-      setCampProgress(createInitialCampProgress());
+      setIsPaused(false);
+      setConfirmRestartOpen(false);
     }
   }, [screen]);
 
-  // Step gradual fuel burn, temperature, and 10s band-hold timer while in camp
+  // Pause simulation automatically when the window loses focus or tab is hidden
   useEffect(() => {
     if (screen !== 'camp') return;
+
+    const pauseOnBlur = () => {
+      inputRef.current = { left: false, right: false, jump: false };
+      setIsPaused(true);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        pauseOnBlur();
+      }
+    };
+
+    window.addEventListener('blur', pauseOnBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', pauseOnBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [screen]);
+
+  // Step gradual fuel burn, temperature, and 10s band-hold timer while in camp and unpaused
+  useEffect(() => {
+    if (screen !== 'camp' || isPaused || confirmRestartOpen) return;
     const id = window.setInterval(() => {
-      setCampProgress((prev) => stepHearthSimulation(prev, 0.1));
+      setCampProgress((prev) => {
+        const next = stepHearthSimulation(prev, 0.1);
+        const prevDone = prev.tasks.filter((t) => t.completed).length;
+        const nextDone = next.tasks.filter((t) => t.completed).length;
+        if (nextDone > prevDone) {
+          persistProgress(next);
+        }
+        return next;
+      });
     }, 100);
     return () => window.clearInterval(id);
-  }, [screen]);
+  }, [screen, isPaused, confirmRestartOpen, selectedCamp, highRidgeUnlocked, bestStars]);
 
   // Keyboard controls for walking, jumping, interacting, and closing panels
   useEffect(() => {
@@ -141,6 +236,11 @@ export function App() {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (confirmRestartOpen) {
+          e.preventDefault();
+          setConfirmRestartOpen(false);
+          return;
+        }
         if (activeStationRef.current) {
           e.preventDefault();
           setActiveStation(null);
@@ -148,7 +248,7 @@ export function App() {
         return;
       }
 
-      if (activeStationRef.current) {
+      if (activeStationRef.current || isPausedRef.current) {
         return;
       }
 
@@ -165,7 +265,7 @@ export function App() {
           e.preventDefault();
           inputRef.current = { left: false, right: false, jump: false };
           setActiveStation(nearby);
-          setCampProgress((prev) => onOpenStation(prev, nearby.id));
+          updateCampMilestone((prev) => onOpenStation(prev, nearby.id));
         }
       }
     };
@@ -199,11 +299,13 @@ export function App() {
     let lastTime = performance.now();
 
     const drawCamp = (t: number, dt: number) => {
-      const panelOpen = activeStationRef.current !== null;
-      updateEmbers(embers, dt);
-      updateSurveyor(surveyorRef.current, inputRef.current, dt, panelOpen);
+      const locked = activeStationRef.current !== null || isPausedRef.current;
+      if (!isPausedRef.current) {
+        updateEmbers(embers, dt);
+      }
+      updateSurveyor(surveyorRef.current, inputRef.current, dt, locked);
       renderWorkshopScene(ctx, t, embers);
-      const nearby = panelOpen ? null : findNearestStation(surveyorRef.current.x);
+      const nearby = locked ? null : findNearestStation(surveyorRef.current.x);
       renderSurveyor(ctx, surveyorRef.current, nearby);
     };
 
@@ -284,9 +386,24 @@ export function App() {
                 aria-label="Main Menu"
                 className="pointer-events-auto flex flex-col gap-2.5 w-48 sm:w-56"
               >
+                {hasSave && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveRecoveryNotice(false);
+                      setScreen('camp');
+                    }}
+                    className="px-4 py-2.5 rounded-sm bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-semibold tracking-wide shadow-lg transition cursor-pointer"
+                  >
+                    Continue
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setScreen('map')}
+                  onClick={() => {
+                    setSaveRecoveryNotice(false);
+                    setScreen('map');
+                  }}
                   className="px-4 py-2.5 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold tracking-wide shadow-lg transition cursor-pointer"
                 >
                   Start Survey
@@ -305,6 +422,14 @@ export function App() {
                 >
                   Settings
                 </button>
+                {saveRecoveryNotice && (
+                  <p
+                    role="status"
+                    className="text-[11px] text-amber-200 bg-stone-950/90 border border-amber-700/50 rounded-sm px-2.5 py-1.5"
+                  >
+                    Damaged save detected and safely reset.
+                  </p>
+                )}
               </nav>
             </div>
           </section>
@@ -355,15 +480,23 @@ export function App() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xl font-serif font-bold">{camp.name}</h3>
-                    <span
-                      className={`text-xs uppercase tracking-wider px-2 py-0.5 rounded-sm font-semibold ${
-                        isLocked
-                          ? 'bg-stone-800 text-stone-400'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      }`}
-                    >
-                      {isLocked ? 'Locked' : 'Available'}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {bestStars[camp.id] > 0 && (
+                        <span className="text-xs text-amber-400 tracking-wider">
+                          {'★'.repeat(bestStars[camp.id])}
+                          {'☆'.repeat(3 - bestStars[camp.id])}
+                        </span>
+                      )}
+                      <span
+                        className={`text-xs uppercase tracking-wider px-2 py-0.5 rounded-sm font-semibold ${
+                          isLocked
+                            ? 'bg-stone-800 text-stone-400'
+                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        }`}
+                      >
+                        {isLocked ? 'Locked' : 'Available'}
+                      </span>
+                    </div>
                   </div>
                   <p className="mt-2 text-sm text-stone-300">{camp.subtitle}</p>
                 </button>
@@ -438,13 +571,22 @@ export function App() {
               </div>
 
               <div className="flex flex-col items-end gap-2 max-w-xs">
-                <button
-                  type="button"
-                  onClick={() => setScreen('map')}
-                  className="pointer-events-auto px-4 py-2 rounded-sm bg-stone-900/90 hover:bg-stone-800 text-amber-100 border border-amber-700/50 font-medium transition cursor-pointer"
-                >
-                  Back to Map
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRestartOpen(true)}
+                    className="pointer-events-auto px-3 py-2 rounded-sm bg-stone-900/90 hover:bg-stone-800 text-amber-200 border border-amber-700/50 text-xs font-medium transition cursor-pointer"
+                  >
+                    Restart Camp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScreen('map')}
+                    className="pointer-events-auto px-4 py-2 rounded-sm bg-stone-900/90 hover:bg-stone-800 text-amber-100 border border-amber-700/50 font-medium transition cursor-pointer"
+                  >
+                    Back to Map
+                  </button>
+                </div>
 
                 <HeatDial
                   hearthTemp={campProgress.hearthTemp}
@@ -498,34 +640,28 @@ export function App() {
                     examReport={campProgress.examReport}
                     assignmentRead={isTaskCompleted(campProgress, 'read-assignment')}
                     onReadAssignment={() =>
-                      setCampProgress((prev) => onReadAssignment(prev))
+                      updateCampMilestone((prev) => onReadAssignment(prev))
                     }
                     onCalculateMean={() =>
-                      setCampProgress((prev) => onCalculateMeanTemp(prev))
+                      updateCampMilestone((prev) => onCalculateMeanTemp(prev))
                     }
                     onConvertPressure={() =>
-                      setCampProgress((prev) => onConvertMeanToPressure(prev))
+                      updateCampMilestone((prev) => onConvertMeanToPressure(prev))
                     }
                     onEstimateElevation={() =>
-                      setCampProgress((prev) => onEstimateIsaElevation(prev))
+                      updateCampMilestone((prev) => onEstimateIsaElevation(prev))
                     }
                     onVerifySteps={() =>
-                      setCampProgress((prev) => onVerifyNotebookSteps(prev))
+                      updateCampMilestone((prev) => onVerifyNotebookSteps(prev))
                     }
                     onSubmitSurvey={() =>
-                      setCampProgress((prev) => onSubmitCampSurvey(prev))
+                      updateCampMilestone((prev) => onSubmitCampSurvey(prev))
                     }
                     onGradeExam={() =>
-                      setCampProgress((prev) => {
-                        const next = onGradePracticalExam(prev);
-                        if (next.highRidgeUnlocked) {
-                          setHighRidgeUnlocked(true);
-                        }
-                        return next;
-                      })
+                      updateCampMilestone((prev) => onGradePracticalExam(prev))
                     }
                     onRetryMissed={() =>
-                      setCampProgress((prev) => onRetryMissedExamSteps(prev))
+                      updateCampMilestone((prev) => onRetryMissedExamSteps(prev))
                     }
                   />
                 )}
@@ -539,7 +675,7 @@ export function App() {
                       {!isTaskCompleted(campProgress, 'collect-charcoal') ? (
                         <button
                           type="button"
-                          onClick={() => setCampProgress((prev) => onCollectCharcoal(prev))}
+                          onClick={() => updateCampMilestone((prev) => onCollectCharcoal(prev))}
                           className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold text-xs transition cursor-pointer"
                         >
                           Collect Charcoal
@@ -548,7 +684,7 @@ export function App() {
                         <button
                           type="button"
                           disabled={campProgress.binCharcoal <= 0}
-                          onClick={() => setCampProgress((prev) => onRefillBagFromBin(prev))}
+                          onClick={() => updateCampMilestone((prev) => onRefillBagFromBin(prev))}
                           className="px-3 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 disabled:opacity-50 text-amber-100 border border-amber-700/40 font-semibold text-xs transition cursor-pointer disabled:cursor-not-allowed"
                         >
                           Refill Bag (+20)
@@ -577,7 +713,7 @@ export function App() {
                           campProgress.bagCharcoal <= 0 ||
                           campProgress.hopperCharcoal >= HOPPER_MAX_CHARCOAL
                         }
-                        onClick={() => setCampProgress((prev) => onLoadHopper(prev))}
+                        onClick={() => updateCampMilestone((prev) => onLoadHopper(prev))}
                         className="px-3 py-1.5 rounded-sm bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs cursor-pointer disabled:cursor-not-allowed"
                       >
                         Load Charcoal
@@ -585,14 +721,14 @@ export function App() {
                       <button
                         type="button"
                         disabled={campProgress.hearthLit || campProgress.hopperCharcoal <= 0}
-                        onClick={() => setCampProgress((prev) => onLightHearth(prev))}
+                        onClick={() => updateCampMilestone((prev) => onLightHearth(prev))}
                         className="px-3 py-1.5 rounded-sm bg-orange-600 hover:bg-orange-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs cursor-pointer disabled:cursor-not-allowed"
                       >
                         {campProgress.hearthLit ? 'Hearth Lit' : 'Light Hearth'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCampProgress((prev) => onVentHeat(prev))}
+                        onClick={() => updateCampMilestone((prev) => onVentHeat(prev))}
                         className="px-3 py-1.5 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium text-xs cursor-pointer"
                       >
                         Vent Heat
@@ -603,7 +739,7 @@ export function App() {
                           !isTaskCompleted(campProgress, 'hold-band-10s') ||
                           isTaskCompleted(campProgress, 'confirm-steady')
                         }
-                        onClick={() => setCampProgress((prev) => onConfirmSteadyHearth(prev))}
+                        onClick={() => updateCampMilestone((prev) => onConfirmSteadyHearth(prev))}
                         className="px-3 py-1.5 rounded-sm bg-emerald-600 hover:bg-emerald-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs cursor-pointer disabled:cursor-not-allowed"
                       >
                         {isTaskCompleted(campProgress, 'confirm-steady')
@@ -622,7 +758,7 @@ export function App() {
                   <GearBenchPanel
                     config={campProgress.gearFrame}
                     onChange={(patch) =>
-                      setCampProgress((prev) => onUpdateGearFrame(prev, patch))
+                      updateCampMilestone((prev) => onUpdateGearFrame(prev, patch))
                     }
                   />
                 )}
@@ -649,7 +785,7 @@ export function App() {
                           key={tube.id}
                           type="button"
                           onClick={() =>
-                            setCampProgress((prev) => onToggleTubeValve(prev, tube.id))
+                            updateCampMilestone((prev) => onToggleTubeValve(prev, tube.id))
                           }
                           className={`px-2 py-2 rounded-sm text-xs font-semibold border cursor-pointer ${
                             tube.valveOpen
@@ -699,7 +835,7 @@ export function App() {
                             <button
                               type="button"
                               onClick={() =>
-                                setCampProgress((prev) => onToggleTubeValve(prev, tube.id))
+                                updateCampMilestone((prev) => onToggleTubeValve(prev, tube.id))
                               }
                               className={`px-2 py-1 rounded-sm text-[11px] font-medium border cursor-pointer ${
                                 tube.valveOpen
@@ -713,7 +849,7 @@ export function App() {
                               type="button"
                               disabled={!canRead}
                               onClick={() =>
-                                setCampProgress((prev) => onRecordTubeReading(prev, tube.id))
+                                updateCampMilestone((prev) => onRecordTubeReading(prev, tube.id))
                               }
                               className="px-2 py-1 rounded-sm text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 cursor-pointer disabled:cursor-not-allowed"
                             >
@@ -737,19 +873,19 @@ export function App() {
                     state={campProgress.thermometer}
                     principleRead={isTaskCompleted(campProgress, 'read-hypsometer-note')}
                     onReadPrinciple={() =>
-                      setCampProgress((prev) => onReadHypsometerPrinciple(prev))
+                      updateCampMilestone((prev) => onReadHypsometerPrinciple(prev))
                     }
                     onSelectBath={(bath) =>
-                      setCampProgress((prev) => onSelectCalibrationBath(prev, bath))
+                      updateCampMilestone((prev) => onSelectCalibrationBath(prev, bath))
                     }
                     onAdjustZero={(z) =>
-                      setCampProgress((prev) => onAdjustZeroOffset(prev, z))
+                      updateCampMilestone((prev) => onAdjustZeroOffset(prev, z))
                     }
                     onAdjustScale={(s) =>
-                      setCampProgress((prev) => onAdjustScaleFactor(prev, s))
+                      updateCampMilestone((prev) => onAdjustScaleFactor(prev, s))
                     }
                     onAccept={() =>
-                      setCampProgress((prev) => onAcceptCalibration(prev))
+                      updateCampMilestone((prev) => onAcceptCalibration(prev))
                     }
                   />
                 )}
@@ -759,14 +895,14 @@ export function App() {
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => setCampProgress((prev) => onPumpBellows(prev))}
+                        onClick={() => updateCampMilestone((prev) => onPumpBellows(prev))}
                         className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold text-xs cursor-pointer"
                       >
                         Pump Bellows (+Heat)
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCampProgress((prev) => onVentHeat(prev))}
+                        onClick={() => updateCampMilestone((prev) => onVentHeat(prev))}
                         className="px-3 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium text-xs cursor-pointer"
                       >
                         Vent Heat
@@ -779,7 +915,7 @@ export function App() {
                           <button
                             key={level}
                             type="button"
-                            onClick={() => setCampProgress((prev) => onSetAirflow(prev, level))}
+                            onClick={() => updateCampMilestone((prev) => onSetAirflow(prev, level))}
                             className={`px-2.5 py-1 rounded-sm text-xs font-semibold capitalize cursor-pointer border ${
                               campProgress.airflow === level
                                 ? 'bg-amber-500 text-stone-950 border-amber-400'
@@ -797,6 +933,69 @@ export function App() {
                     </p>
                   </div>
                 )}
+              </div>
+            )}
+
+            {confirmRestartOpen && (
+              <div
+                role="dialog"
+                aria-label="Restart Camp Confirmation"
+                className="pointer-events-auto self-center my-auto w-full max-w-sm bg-stone-950/95 border border-amber-600/70 rounded-sm p-6 shadow-2xl space-y-4"
+              >
+                <h3 className="text-lg font-serif font-bold text-amber-100">
+                  Restart {activeCamp.name}?
+                </h3>
+                <p className="text-xs text-stone-300 leading-relaxed">
+                  This will reset your current camp tasks, supplies, equipment, and
+                  notebook entries back to the start of the camp.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRestartOpen(false)}
+                    className="px-3 py-1.5 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-stone-700 text-xs font-medium cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fresh = createInitialCampProgress();
+                      fresh.highRidgeUnlocked = highRidgeUnlocked;
+                      setCampProgress(fresh);
+                      surveyorRef.current = createInitialSurveyor();
+                      setActiveStation(null);
+                      setConfirmRestartOpen(false);
+                      setIsPaused(false);
+                      persistProgress(fresh, selectedCamp, highRidgeUnlocked, bestStars);
+                    }}
+                    className="px-3 py-1.5 rounded-sm bg-red-600 hover:bg-red-500 text-stone-50 text-xs font-semibold cursor-pointer"
+                  >
+                    Confirm Restart
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isPaused && !confirmRestartOpen && (
+              <div
+                role="dialog"
+                aria-label="Game Paused"
+                className="pointer-events-auto self-center my-auto w-full max-w-xs bg-stone-950/95 border border-amber-600/70 rounded-sm p-6 shadow-2xl text-center space-y-3"
+              >
+                <h3 className="text-xl font-serif font-bold text-amber-100">
+                  Simulation Paused
+                </h3>
+                <p className="text-xs text-stone-300">
+                  The game paused automatically when the window lost focus.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setIsPaused(false)}
+                  className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold text-xs cursor-pointer"
+                >
+                  Resume
+                </button>
               </div>
             )}
 
