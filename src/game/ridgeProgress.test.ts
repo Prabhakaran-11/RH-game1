@@ -16,6 +16,7 @@ import {
   isRidgeTaskCompleted,
   onCheckGustForecast,
   onConfirmRidgeShelter,
+  onInspectRidgeGear,
   onMoveWindShield,
   onOpenRidgeStation,
   onReadWindDirection,
@@ -26,6 +27,8 @@ import {
   onRidgePumpBellows,
   onRidgeSetAirflow,
   onStartGustChallenge,
+  onStartRidgePump,
+  onUpdateRidgeGear,
   stepRidgeSimulation,
 } from './ridgeProgress';
 import {
@@ -96,7 +99,7 @@ describe('High Ridge Hearth snowy workshop & wind physics', () => {
     expect(initial.binCharcoal).toBe(RIDGE_INITIAL_BIN_CHARCOAL);
     expect(initial.bagCharcoal).toBe(RIDGE_INITIAL_BAG_CHARCOAL);
     expect(initial.waterTankMl).toBe(RIDGE_INITIAL_WATER_TANK_ML);
-    expect(initial.tasks).toHaveLength(20);
+    expect(initial.tasks).toHaveLength(30);
 
     // Compare cooling rate when unlit from 260°C: exposed vs shielded
     const exposedStart = { ...initial, hearthTemp: 260, shieldPosition: 'stowed' as const };
@@ -206,5 +209,45 @@ describe('High Ridge Hearth snowy workshop & wind physics', () => {
     expect(isRidgeTaskCompleted(retry, 'ridge-survive-gust-2')).toBe(true);
     expect(isRidgeTaskCompleted(retry, 'ridge-conserve-fuel')).toBe(true);
     expect(isRidgeTaskCompleted(retry, 'ridge-complete-gust-challenge')).toBe(true);
+  });
+
+  it('completes ridge tasks 21 to 30 on the 6-slot compound gear bench after inspecting speed, torque, and lubrication', () => {
+    let state = createInitialRidgeProgress();
+
+    // Task 21: Visit Ridge Gear Bench
+    state = onOpenRidgeStation(state, 'gear-bench');
+    expect(isRidgeTaskCompleted(state, 'ridge-visit-gear-bench')).toBe(true);
+
+    // Tasks 22–26: Fit 24T->36T, shared shaft 24T->60T, and lubricate
+    state = onUpdateRidgeGear(state, {
+      slot1Stage1Driver: 24,
+      slot3Stage1Output: 36,
+      slot4Stage2Driver: 24,
+      slot6Stage2Output: 60,
+      lubricated: true,
+    });
+    expect(isRidgeTaskCompleted(state, 'ridge-fit-stage1-24t')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-fit-stage1-36t')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-mount-stage2-24t')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-fit-stage2-60t')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-lubricate-gears')).toBe(true);
+
+    // Starting pump before inspecting speed, torque, and lubrication is blocked
+    state = onStartRidgePump(state);
+    expect(state.ridgePumpRunning).toBe(false);
+    expect(isRidgeTaskCompleted(state, 'ridge-start-pump')).toBe(false);
+
+    // Tasks 27–29: Inspect speed, torque, and lubrication
+    state = onInspectRidgeGear(state, 'speed');
+    state = onInspectRidgeGear(state, 'torque');
+    state = onInspectRidgeGear(state, 'lubrication');
+    expect(isRidgeTaskCompleted(state, 'ridge-inspect-speed')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-inspect-torque')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-inspect-lubrication')).toBe(true);
+
+    // Task 30: Start Ridge Water Pump now succeeds
+    state = onStartRidgePump(state);
+    expect(state.ridgePumpRunning).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-start-pump')).toBe(true);
   });
 });

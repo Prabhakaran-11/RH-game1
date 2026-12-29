@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { GearBenchPanel } from './components/GearBenchPanel';
 import { HeatDial } from './components/HeatDial';
+import { RidgeGearBenchPanel } from './components/RidgeGearBenchPanel';
 import { SurveyNotebookPanel } from './components/SurveyNotebookPanel';
 import { ThermometerPanel } from './components/ThermometerPanel';
 import {
@@ -50,6 +51,7 @@ import {
   isRidgeTaskCompleted,
   onCheckGustForecast,
   onConfirmRidgeShelter,
+  onInspectRidgeGear,
   onMoveWindShield,
   onOpenRidgeStation,
   onReadWindDirection,
@@ -60,6 +62,8 @@ import {
   onRidgePumpBellows,
   onRidgeSetAirflow,
   onStartGustChallenge,
+  onStartRidgePump,
+  onUpdateRidgeGear,
   stepRidgeSimulation,
 } from './game/ridgeProgress';
 import {
@@ -963,6 +967,25 @@ export function App() {
                       </button>
                     </div>
                   </div>
+                )}
+
+                {isRidgeCamp && activeStation.id === 'gear-bench' && (
+                  <RidgeGearBenchPanel
+                    config={ridgeProgress.sixSlotGear}
+                    inspectedSpeed={ridgeProgress.inspectedSpeed}
+                    inspectedTorque={ridgeProgress.inspectedTorque}
+                    inspectedLubrication={ridgeProgress.inspectedLubrication}
+                    pumpRunning={ridgeProgress.ridgePumpRunning}
+                    onChange={(patch) =>
+                      updateRidgeMilestone((prev) => onUpdateRidgeGear(prev, patch))
+                    }
+                    onInspect={(aspect) =>
+                      updateRidgeMilestone((prev) => onInspectRidgeGear(prev, aspect))
+                    }
+                    onStartPump={() =>
+                      updateRidgeMilestone((prev) => onStartRidgePump(prev))
+                    }
+                  />
                 )}
 
                 {isRidgeCamp && activeStation.id === 'bellows' && (

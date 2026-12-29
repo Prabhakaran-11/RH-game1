@@ -9,6 +9,11 @@ import {
   TARGET_BAND_MIN,
 } from './campProgress';
 import {
+  SixSlotGearConfig,
+  createInitialSixSlotConfig,
+  evaluateCompoundGearTrain,
+} from './compoundGearTrain';
+import {
   RidgeStationId,
   ShieldPosition,
   WindDirection,
@@ -34,7 +39,17 @@ export type RidgeTaskId =
   | 'ridge-shift-shield-east'
   | 'ridge-survive-gust-2'
   | 'ridge-conserve-fuel'
-  | 'ridge-complete-gust-challenge';
+  | 'ridge-complete-gust-challenge'
+  | 'ridge-visit-gear-bench'
+  | 'ridge-fit-stage1-24t'
+  | 'ridge-fit-stage1-36t'
+  | 'ridge-mount-stage2-24t'
+  | 'ridge-fit-stage2-60t'
+  | 'ridge-lubricate-gears'
+  | 'ridge-inspect-speed'
+  | 'ridge-inspect-torque'
+  | 'ridge-inspect-lubrication'
+  | 'ridge-start-pump';
 
 export interface GustEvent {
   id: 1 | 2;
@@ -100,6 +115,11 @@ export interface RidgeProgressState {
   gust1Survived: boolean;
   gust2Survived: boolean;
   gustCheckpoint: RidgeCheckpoint | null;
+  sixSlotGear: SixSlotGearConfig;
+  inspectedSpeed: boolean;
+  inspectedTorque: boolean;
+  inspectedLubrication: boolean;
+  ridgePumpRunning: boolean;
   fieldNote: string;
 }
 
@@ -136,6 +156,16 @@ export function createInitialRidgeProgress(): RidgeProgressState {
       { id: 'ridge-survive-gust-2', number: 18, label: 'Hold steady heat through Gust 2', completed: false },
       { id: 'ridge-conserve-fuel', number: 19, label: 'Finish with charcoal remaining', completed: false },
       { id: 'ridge-complete-gust-challenge', number: 20, label: 'Complete two-gust challenge', completed: false },
+      { id: 'ridge-visit-gear-bench', number: 21, label: 'Visit Ridge Gear Bench', completed: false },
+      { id: 'ridge-fit-stage1-24t', number: 22, label: 'Fit Stage 1 driver (24T)', completed: false },
+      { id: 'ridge-fit-stage1-36t', number: 23, label: 'Fit Stage 1 output (36T)', completed: false },
+      { id: 'ridge-mount-stage2-24t', number: 24, label: 'Mount Stage 2 driver (24T) on shared shaft', completed: false },
+      { id: 'ridge-fit-stage2-60t', number: 25, label: 'Fit Stage 2 output (60T)', completed: false },
+      { id: 'ridge-lubricate-gears', number: 26, label: 'Lubricate cold-weather bearings', completed: false },
+      { id: 'ridge-inspect-speed', number: 27, label: 'Inspect output speed (16 RPM CW)', completed: false },
+      { id: 'ridge-inspect-torque', number: 28, label: 'Inspect output torque (3.75×)', completed: false },
+      { id: 'ridge-inspect-lubrication', number: 29, label: 'Inspect bearing lubrication', completed: false },
+      { id: 'ridge-start-pump', number: 30, label: 'Start the Ridge Water Pump', completed: false },
     ],
     binCharcoal: RIDGE_INITIAL_BIN_CHARCOAL,
     bagCharcoal: RIDGE_INITIAL_BAG_CHARCOAL,
@@ -159,6 +189,11 @@ export function createInitialRidgeProgress(): RidgeProgressState {
     gust1Survived: false,
     gust2Survived: false,
     gustCheckpoint: null,
+    sixSlotGear: createInitialSixSlotConfig(),
+    inspectedSpeed: false,
+    inspectedTorque: false,
+    inspectedLubrication: false,
+    ridgePumpRunning: false,
     fieldNote:
       'Arrived at snowy High Ridge Hearth. Explore the workshop, check the Wind Gauge, and position the movable Wind Shield.',
   };
@@ -247,6 +282,13 @@ export function onOpenRidgeStation(
       state,
       'ridge-visit-shield',
       'At the Movable Wind Shield. Position it to block the prevailing wind direction.'
+    );
+  }
+  if (stationId === 'gear-bench') {
+    return markRidgeTask(
+      state,
+      'ridge-visit-gear-bench',
+      'At the 6-slot Ridge Gear Bench. Link two stages on a shared shaft (24T→36T, then 24T→60T) for 16 RPM CW.'
     );
   }
   return state;
@@ -487,6 +529,93 @@ export function onConfirmRidgeShelter(
     'ridge-confirm-shelter',
     'High Ridge Hearth is sheltered and holding steady heat against the alpine gale!'
   );
+}
+
+export function onUpdateRidgeGear(
+  state: RidgeProgressState,
+  patch: Partial<SixSlotGearConfig>
+): RidgeProgressState {
+  const sixSlotGear: SixSlotGearConfig = { ...state.sixSlotGear, ...patch };
+  let next: RidgeProgressState = {
+    ...state,
+    sixSlotGear,
+    ridgePumpRunning: false,
+  };
+
+  if (sixSlotGear.slot1Stage1Driver === 24) {
+    next = markRidgeTask(next, 'ridge-fit-stage1-24t');
+  }
+  if (sixSlotGear.slot3Stage1Output === 36) {
+    next = markRidgeTask(next, 'ridge-fit-stage1-36t');
+  }
+  if (sixSlotGear.slot4Stage2Driver === 24) {
+    next = markRidgeTask(next, 'ridge-mount-stage2-24t');
+  }
+  if (sixSlotGear.slot6Stage2Output === 60) {
+    next = markRidgeTask(next, 'ridge-fit-stage2-60t');
+  }
+  if (sixSlotGear.lubricated) {
+    next = markRidgeTask(next, 'ridge-lubricate-gears');
+  }
+  return next;
+}
+
+export function onInspectRidgeGear(
+  state: RidgeProgressState,
+  aspect: 'speed' | 'torque' | 'lubrication'
+): RidgeProgressState {
+  const evalResult = evaluateCompoundGearTrain(state.sixSlotGear);
+  if (aspect === 'speed') {
+    let next: RidgeProgressState = { ...state, inspectedSpeed: true };
+    next = markRidgeTask(
+      next,
+      'ridge-inspect-speed',
+      `Speed check: Stage 1 shaft ${evalResult.stage1Rpm} RPM ${evalResult.stage1Direction ?? '—'}, Final output ${evalResult.outputRpm} RPM ${evalResult.outputDirection ?? '—'}.`
+    );
+    return next;
+  }
+  if (aspect === 'torque') {
+    let next: RidgeProgressState = { ...state, inspectedTorque: true };
+    next = markRidgeTask(
+      next,
+      'ridge-inspect-torque',
+      `Torque check: ${evalResult.torqueMultiplier}× ratio → ${evalResult.outputTorqueNm} N·m at pump shaft.`
+    );
+    return next;
+  }
+  let next: RidgeProgressState = { ...state, inspectedLubrication: true };
+  next = markRidgeTask(
+    next,
+    'ridge-inspect-lubrication',
+    `Lubrication check: ${state.sixSlotGear.lubricated ? 'Cold-weather oil applied (95% eff.)' : 'Dry cold bearings (65% eff.) — apply oil!'}`
+  );
+  return next;
+}
+
+export function onStartRidgePump(
+  state: RidgeProgressState
+): RidgeProgressState {
+  const evalResult = evaluateCompoundGearTrain(state.sixSlotGear);
+  if (!state.inspectedSpeed || !state.inspectedTorque || !state.inspectedLubrication) {
+    return {
+      ...state,
+      fieldNote:
+        'Inspect speed, torque, and lubrication before starting the Ridge Water Pump.',
+    };
+  }
+  if (!evalResult.isValidForPump) {
+    return {
+      ...state,
+      fieldNote: evalResult.failureReason ?? 'Compound gear train is not ready.',
+    };
+  }
+  let next: RidgeProgressState = { ...state, ridgePumpRunning: true };
+  next = markRidgeTask(
+    next,
+    'ridge-start-pump',
+    `Ridge Water Pump running at ${evalResult.outputRpm} RPM ${evalResult.outputDirection} (${evalResult.outputTorqueNm} N·m)!`
+  );
+  return next;
 }
 
 /**
