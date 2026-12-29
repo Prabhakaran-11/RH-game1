@@ -11,6 +11,7 @@ export interface GameSaveData {
   bestStars: Record<SavedCampId, 0 | 1 | 2 | 3>;
   campProgress: CampProgressState;
   ridgeProgress?: RidgeProgressState;
+  unlockedAchievementIds?: string[];
 }
 
 export interface LoadSaveResult {
@@ -136,6 +137,13 @@ function isValidSaveData(value: unknown): value is GameSaveData {
   if (
     !isValidStarCount(stars['foothill-forge']) ||
     !isValidStarCount(stars['high-ridge-hearth'])
+  ) {
+    return false;
+  }
+  if (
+    data.unlockedAchievementIds !== undefined &&
+    (!Array.isArray(data.unlockedAchievementIds) ||
+      !data.unlockedAchievementIds.every((id) => typeof id === 'string'))
   ) {
     return false;
   }

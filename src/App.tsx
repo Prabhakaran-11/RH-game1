@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import { AnalyticsModal } from './components/AnalyticsModal';
 import { GearBenchPanel } from './components/GearBenchPanel';
 import { HeatDial } from './components/HeatDial';
 import { RidgeGearBenchPanel } from './components/RidgeGearBenchPanel';
 import { RidgeSurveyPanel } from './components/RidgeSurveyPanel';
 import { SurveyNotebookPanel } from './components/SurveyNotebookPanel';
 import { ThermometerPanel } from './components/ThermometerPanel';
+import { evaluateAchievements } from './game/achievements';
+import {
+  TempHistoryPoint,
+  buildMeasuredElevationRows,
+  computeFuelComparison,
+} from './game/analytics';
 import {
   CampProgressState,
   AirflowLevel,
@@ -178,6 +185,12 @@ export function App() {
   const [activeStation, setActiveStation] = useState<StationTarget | null>(null);
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [confirmRestartOpen, setConfirmRestartOpen] = useState<boolean>(false);
+  const [analyticsOpen, setAnalyticsOpen] = useState<boolean>(false);
+  const [unlockedAchievementIds, setUnlockedAchievementIds] = useState<string[]>(
+    () => Array.from(new Set(initialSave?.unlockedAchievementIds ?? []))
+  );
+  const [tempHistory, setTempHistory] = useState<TempHistoryPoint[]>([]);
+  const tempSampleTickRef = useRef<number>(0);
   const [campProgress, setCampProgress] = useState<CampProgressState>(
     () => initialSave?.campProgress ?? createInitialCampProgress()
   );
@@ -193,9 +206,13 @@ export function App() {
   const activeStationRef = useRef<StationTarget | null>(null);
   activeStationRef.current = activeStation;
   const isPausedRef = useRef<boolean>(false);
-  isPausedRef.current = isPaused || confirmRestartOpen;
+  isPausedRef.current = isPaused || confirmRestartOpen || analyticsOpen;
   const ridgeProgressRef = useRef<RidgeProgressState>(ridgeProgress);
   ridgeProgressRef.current = ridgeProgress;
+  const campProgressRef = useRef<CampProgressState>(campProgress);
+  campProgressRef.current = campProgress;
+  const unlockedAchRef = useRef<string[]>(unlockedAchievementIds);
+  unlockedAchRef.current = unlockedAchievementIds;
 
   const isRidgeCamp = selectedCamp === 'high-ridge-hearth';
 
@@ -206,12 +223,23 @@ export function App() {
     stars: Record<CampId, 0 | 1 | 2 | 3> = bestStars,
     nextRidge: RidgeProgressState = ridgeProgressRef.current
   ) => {
+    const achEval = evaluateAchievements(
+      unlockedAchRef.current,
+      nextProgress,
+      nextRidge,
+      unlocked
+    );
+    if (achEval.newlyUnlocked.length > 0) {
+      unlockedAchRef.current = achEval.unlockedIds;
+      setUnlockedAchievementIds(achEval.unlockedIds);
+    }
     const saved = saveGameState({
       selectedCamp: camp,
       highRidgeUnlocked: unlocked,
       bestStars: stars,
       campProgress: nextProgress,
       ridgeProgress: nextRidge,
+      unlockedAchievementIds: achEval.unlockedIds,
     });
     if (saved) {
       setHasSave(true);
@@ -224,7 +252,13 @@ export function App() {
     setRidgeProgress((prev) => {
       const next = updater(prev);
       ridgeProgressRef.current = next;
-      persistProgress(campProgress, selectedCamp, highRidgeUnlocked, bestStars, next);
+      persistProgress(
+        campProgressRef.current,
+        selectedCamp,
+        highRidgeUnlocked,
+        bestStars,
+        next
+      );
       return next;
     });
   };
@@ -234,6 +268,7 @@ export function App() {
   ) => {
     setCampProgress((prev) => {
       const next = updater(prev);
+      campProgressRef.current = next;
       let nextUnlocked = highRidgeUnlocked;
       let nextStars = bestStars;
       if (next.highRidgeUnlocked && !highRidgeUnlocked) {
@@ -285,22 +320,37 @@ export function App() {
 
   // Step gradual fuel burn, temperature, and 10s band-hold timer while in camp and unpaused
   useEffect(() => {
-    if (screen !== 'camp' || isPaused || confirmRestartOpen) return;
+    if (screen !== 'camp' || isPaused || confirmRestartOpen || analyticsOpen) return;
     const id = window.setInterval(() => {
+      tempSampleTickRef.current += 1;
+      const shouldSampleTemp = tempSampleTickRef.current % 10 === 0;
+      const sampleSec = Math.floor(tempSampleTickRef.current / 10);
+
       if (selectedCamp === 'high-ridge-hearth') {
         setRidgeProgress((prev) => {
           const next = stepRidgeSimulation(prev, 0.1);
           ridgeProgressRef.current = next;
+          if (shouldSampleTemp && next.hearthLit) {
+            setTempHistory((hist) =>
+              [...hist.slice(-59), { timeSec: sampleSec, tempC: next.hearthTemp, camp: 'High Ridge Hearth' as const }]
+            );
+          }
           const prevDone = prev.tasks.filter((t) => t.completed).length;
           const nextDone = next.tasks.filter((t) => t.completed).length;
           if (nextDone > prevDone) {
-            persistProgress(campProgress, selectedCamp, highRidgeUnlocked, bestStars, next);
+            persistProgress(campProgressRef.current, selectedCamp, highRidgeUnlocked, bestStars, next);
           }
           return next;
         });
       } else {
         setCampProgress((prev) => {
           const next = stepHearthSimulation(prev, 0.1);
+          campProgressRef.current = next;
+          if (shouldSampleTemp && next.hearthLit) {
+            setTempHistory((hist) =>
+              [...hist.slice(-59), { timeSec: sampleSec, tempC: next.hearthTemp, camp: 'Foothill Forge' as const }]
+            );
+          }
           const prevDone = prev.tasks.filter((t) => t.completed).length;
           const nextDone = next.tasks.filter((t) => t.completed).length;
           if (nextDone > prevDone) {
@@ -311,7 +361,7 @@ export function App() {
       }
     }, 100);
     return () => window.clearInterval(id);
-  }, [screen, isPaused, confirmRestartOpen, selectedCamp, highRidgeUnlocked, bestStars]);
+  }, [screen, isPaused, confirmRestartOpen, analyticsOpen, selectedCamp, highRidgeUnlocked, bestStars]);
 
   // Keyboard controls for walking, jumping, interacting, and closing panels
   useEffect(() => {
@@ -553,13 +603,22 @@ export function App() {
                   Mountain Survey Map
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setScreen('title')}
-                className="px-4 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium transition cursor-pointer"
-              >
-                Back
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAnalyticsOpen(true)}
+                  className="px-3 py-2 rounded-sm bg-stone-900 hover:bg-stone-800 text-amber-200 border border-amber-700/50 text-xs font-medium transition cursor-pointer"
+                >
+                  Data &amp; Achievements
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen('title')}
+                  className="px-4 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium transition cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
             </header>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 max-w-3xl w-full mx-auto my-auto">
@@ -701,6 +760,13 @@ export function App() {
 
               <div className="flex flex-col items-end gap-2 max-w-xs">
                 <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAnalyticsOpen(true)}
+                    className="pointer-events-auto px-3 py-2 rounded-sm bg-stone-900/90 hover:bg-stone-800 text-sky-200 border border-sky-700/50 text-xs font-medium transition cursor-pointer"
+                  >
+                    Data &amp; Achievements
+                  </button>
                   <button
                     type="button"
                     onClick={() => setConfirmRestartOpen(true)}
@@ -1642,13 +1708,22 @@ export function App() {
               <h2 className="text-2xl sm:text-3xl font-serif font-bold text-amber-100">
                 How to Play
               </h2>
-              <button
-                type="button"
-                onClick={() => setScreen('title')}
-                className="px-4 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium transition cursor-pointer"
-              >
-                Back
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAnalyticsOpen(true)}
+                  className="px-3 py-2 rounded-sm bg-stone-900 hover:bg-stone-800 text-amber-200 border border-amber-700/50 text-xs font-medium transition cursor-pointer"
+                >
+                  Data &amp; Achievements
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen('title')}
+                  className="px-4 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium transition cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
             </header>
 
             <div className="max-w-2xl mx-auto my-auto space-y-4 text-stone-200 text-sm sm:text-base leading-relaxed">
@@ -1677,13 +1752,22 @@ export function App() {
               <h2 className="text-2xl sm:text-3xl font-serif font-bold text-amber-100">
                 Settings
               </h2>
-              <button
-                type="button"
-                onClick={() => setScreen('title')}
-                className="px-4 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium transition cursor-pointer"
-              >
-                Back
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAnalyticsOpen(true)}
+                  className="px-3 py-2 rounded-sm bg-stone-900 hover:bg-stone-800 text-amber-200 border border-amber-700/50 text-xs font-medium transition cursor-pointer"
+                >
+                  Data &amp; Achievements
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen('title')}
+                  className="px-4 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium transition cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
             </header>
 
             <div className="max-w-md w-full mx-auto my-auto space-y-4">
@@ -1741,6 +1825,16 @@ export function App() {
 
             <div />
           </section>
+        )}
+
+        {analyticsOpen && (
+          <AnalyticsModal
+            tempHistory={tempHistory}
+            fuelRows={computeFuelComparison(campProgress, ridgeProgress)}
+            elevationRows={buildMeasuredElevationRows(campProgress, ridgeProgress)}
+            unlockedAchievementIds={unlockedAchievementIds}
+            onClose={() => setAnalyticsOpen(false)}
+          />
         )}
       </div>
     </main>

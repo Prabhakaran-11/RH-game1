@@ -307,4 +307,34 @@ describe('App menu navigation and scenes', () => {
     expect(banner).toHaveTextContent(/2,343 m/i);
     expect(banner).toHaveTextContent(/Grand Alpine Hypsometrist/i);
   });
+
+  it('opens Data & Achievements modal with labeled graphs, empty-state CSV message, and 30 achievements', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Data & Achievements' }));
+
+    expect(
+      screen.getByRole('dialog', { name: 'Survey Data and Achievements' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Temperature Over Time Graph')).toHaveTextContent(
+      /No temperature readings recorded yet/i
+    );
+    expect(screen.getByLabelText('Fuel Use Comparison')).toHaveTextContent(
+      /Charcoal Used \(units\)/i
+    );
+    expect(screen.getByLabelText('Measured Elevations Table')).toHaveTextContent(
+      /No measured elevation readings exist yet/i
+    );
+
+    // Export CSV when no readings exist shows a helpful message
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /No measured elevation readings exist yet/i
+    );
+
+    // Switch to Achievements tab -> shows 0/30
+    fireEvent.click(screen.getByRole('button', { name: /Achievements \(0\/30\)/i }));
+    expect(screen.getByText('Desk Visitor')).toBeInTheDocument();
+    expect(screen.getByText('Expedition Certified')).toBeInTheDocument();
+  });
 });
