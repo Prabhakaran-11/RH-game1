@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createInitialCampProgress } from './campProgress';
+import { getMasteryTitle } from './finalExpedition';
 import { createInitialEmbers } from './hearthRenderer';
 import { GAME_WIDTH } from './hypsometry';
 import {
@@ -16,6 +18,7 @@ import {
   isRidgeProbeStable,
   isRidgeTaskCompleted,
   onAcceptRidgeCalibration,
+  onCertifyFinalExpedition,
   onCheckGustForecast,
   onConfirmRidgeShelter,
   onInspectRidgeGear,
@@ -23,6 +26,7 @@ import {
   onOpenRidgeStation,
   onReadWindDirection,
   onRestoreGustCheckpoint,
+  onRetryFinalExpedition,
   onRidgeAdjustCalibration,
   onRidgeCalculateMeanAndPressure,
   onRidgeCollectCharcoal,
@@ -108,7 +112,7 @@ describe('High Ridge Hearth snowy workshop & wind physics', () => {
     expect(initial.binCharcoal).toBe(RIDGE_INITIAL_BIN_CHARCOAL);
     expect(initial.bagCharcoal).toBe(RIDGE_INITIAL_BAG_CHARCOAL);
     expect(initial.waterTankMl).toBe(RIDGE_INITIAL_WATER_TANK_ML);
-    expect(initial.tasks).toHaveLength(45);
+    expect(initial.tasks).toHaveLength(60);
 
     // Compare cooling rate when unlit from 260°C: exposed vs shielded
     const exposedStart = { ...initial, hearthTemp: 260, shieldPosition: 'stowed' as const };
@@ -341,5 +345,75 @@ describe('High Ridge Hearth snowy workshop & wind physics', () => {
     state = onRidgeExplainBoilingPoint(state, 'lower-pressure');
     expect(state.notebook.explanationCorrect).toBe(true);
     expect(isRidgeTaskCompleted(state, 'ridge-explain-boiling-point')).toBe(true);
+  });
+
+  it('completes ridge tasks 46 to 60 as a final expedition, lists failed checks for retry, builds dual-camp report, and awards mastery title', () => {
+    const foothill = createInitialCampProgress();
+    let state = createInitialRidgeProgress();
+
+    // Certifying before completing expedition fails and lists failed checks
+    state = onCertifyFinalExpedition(state, foothill);
+    expect(state.finalReport?.allPassed).toBe(false);
+    expect(state.finalReport?.failedChecks.length).toBeGreaterThan(0);
+    expect(isRidgeTaskCompleted(state, 'exp-final-certified')).toBe(false);
+
+    // Retry failed checks clears report
+    state = onRetryFinalExpedition(state);
+    expect(state.finalReport).toBeNull();
+
+    // Complete wind gusts + conserve fuel
+    state = onStartGustChallenge(state);
+    state = onRidgeLoadFuel(state, 15);
+    for (let i = 0; i < 20; i++) {
+      state = stepRidgeSimulation(state, 0.5);
+    }
+    state = onMoveWindShield(state, 'east');
+    for (let i = 0; i < 18; i++) {
+      state = stepRidgeSimulation(state, 0.5);
+    }
+
+    // Power 6-slot compound pump after inspections
+    state = onUpdateRidgeGear(state, {
+      slot1Stage1Driver: 24,
+      slot3Stage1Output: 36,
+      slot4Stage2Driver: 24,
+      slot6Stage2Output: 60,
+      lubricated: true,
+    });
+    state = onInspectRidgeGear(state, 'speed');
+    state = onInspectRidgeGear(state, 'torque');
+    state = onInspectRidgeGear(state, 'lubrication');
+    state = onStartRidgePump(state);
+
+    // Calibrate warmed probe
+    state = onRidgeAdjustCalibration(state, { zeroOffset: 1.4, scaleFactor: 0.966 });
+    state = onAcceptRidgeCalibration(state);
+
+    // Heat & record 3 samples at 70.1 kPa (~90°C)
+    state = onRidgeToggleSampleValve(state, 'tube-1');
+    state = onRidgeToggleSampleValve(state, 'tube-2');
+    state = onRidgeToggleSampleValve(state, 'tube-3');
+    state = onRidgeLoadFuel(state, 5);
+    for (let i = 0; i < 16; i++) {
+      state = stepRidgeSimulation(state, 0.5);
+    }
+    state = onRidgeRecordSample(state, 'tube-1');
+    state = onRidgeRecordSample(state, 'tube-2');
+    state = onRidgeRecordSample(state, 'tube-3');
+    state = onRidgeCalculateMeanAndPressure(state);
+    state = onRidgeEstimateElevation(state);
+    state = onRidgeCompareCamps(state);
+    state = onRidgeExplainBoilingPoint(state, 'lower-pressure');
+
+    // Certify final expedition -> all 14 checks + Task 60 pass!
+    state = onCertifyFinalExpedition(state, foothill);
+    expect(state.finalReport?.failedChecks).toEqual([]);
+    expect(state.finalReport?.allPassed).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'exp-final-certified')).toBe(true);
+    expect(state.finalReport?.measuredHeightDifferenceM).toBeGreaterThan(2330);
+    expect(state.finalReport?.measuredHeightDifferenceM).toBeLessThan(2355);
+    expect(state.finalReport?.masteryTitle).toBe(
+      getMasteryTitle(state.finalReport!.score)
+    );
   });
 });

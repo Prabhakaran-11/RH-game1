@@ -1,4 +1,5 @@
 import { BoilingTubeState } from '../game/campProgress';
+import { FinalExpeditionReport } from '../game/finalExpedition';
 import {
   FOOTHILL_FORGE_PRESSURE_KPA,
   antoineBoilingPointC,
@@ -12,21 +13,27 @@ import {
 interface RidgeSurveyPanelProps {
   tubes: BoilingTubeState[];
   notebook: RidgeNotebookState;
+  finalReport: FinalExpeditionReport | null;
   foothillElevationM: number | null;
   onCalculateMeanPressure: () => void;
   onEstimateElevation: () => void;
   onCompareCamps: () => void;
   onExplain: (choice: BoilingExplanationChoice) => void;
+  onCertifyExpedition: () => void;
+  onRetryExpedition: () => void;
 }
 
 export function RidgeSurveyPanel({
   tubes,
   notebook,
+  finalReport,
   foothillElevationM,
   onCalculateMeanPressure,
   onEstimateElevation,
   onCompareCamps,
   onExplain,
+  onCertifyExpedition,
+  onRetryExpedition,
 }: RidgeSurveyPanelProps) {
   const recordedCount = tubes.filter((t) => t.recordedReadingC !== null).length;
   const foothillBoilC = antoineBoilingPointC(FOOTHILL_FORGE_PRESSURE_KPA);
@@ -176,6 +183,74 @@ export function RidgeSurveyPanel({
           </div>
         </div>
       </div>
+
+      {/* Final Expedition Certification (Tasks 46–60) */}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={onCertifyExpedition}
+          className="px-3 py-1.5 rounded-sm bg-amber-500 hover:bg-amber-400 text-stone-950 font-semibold cursor-pointer"
+        >
+          Certify Final Expedition
+        </button>
+      </div>
+
+      {finalReport && (
+        <div
+          aria-label="Final Survey Report"
+          className="bg-stone-900/95 border border-amber-600/70 rounded-sm p-2.5 space-y-2 text-[11px]"
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-amber-200">
+              Final Expedition: {finalReport.score}/100
+            </span>
+            <span className="px-2 py-0.5 rounded-sm bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
+              {finalReport.masteryTitle}
+            </span>
+          </div>
+
+          {finalReport.allPassed ? (
+            <div className="space-y-1 text-emerald-200">
+              <p className="font-semibold">
+                Final Survey Report Certified — Measured Height Difference: +
+                {Math.round(finalReport.measuredHeightDifferenceM).toLocaleString()} m
+              </p>
+              <p className="text-stone-300">
+                Foothill Forge: {finalReport.foothillSummary.meanTempC.toFixed(1)}°C ·{' '}
+                {finalReport.foothillSummary.pressureKpa.toFixed(1)} kPa ·{' '}
+                {Math.round(finalReport.foothillSummary.elevationM)} m
+              </p>
+              <p className="text-stone-300">
+                High Ridge Hearth: {finalReport.ridgeSummary.meanTempC.toFixed(1)}°C ·{' '}
+                {finalReport.ridgeSummary.pressureKpa.toFixed(1)} kPa ·{' '}
+                {Math.round(finalReport.ridgeSummary.elevationM).toLocaleString()} m
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <p className="text-amber-300 font-medium">
+                Failed checks ({finalReport.failedChecks.length}):
+              </p>
+              <ul className="max-h-24 overflow-y-auto space-y-0.5 text-amber-200/90">
+                {finalReport.failedChecks.map((c) => (
+                  <li key={c.id}>
+                    ✗ {c.label} — {c.detail}
+                  </li>
+                ))}
+              </ul>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={onRetryExpedition}
+                  className="px-2.5 py-1 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/50 font-semibold cursor-pointer"
+                >
+                  Retry Failed Checks
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

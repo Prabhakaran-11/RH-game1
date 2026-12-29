@@ -3,6 +3,7 @@ import {
   AirflowLevel,
   BOIL_STABILIZE_SECONDS,
   BoilingTubeState,
+  CampProgressState,
   DIAL_MAX_TEMP,
   HOPPER_MAX_CHARCOAL,
   OVERHEAT_TEMP,
@@ -18,6 +19,10 @@ import {
   createInitialSixSlotConfig,
   evaluateCompoundGearTrain,
 } from './compoundGearTrain';
+import {
+  FinalExpeditionReport,
+  evaluateFinalExpedition,
+} from './finalExpedition';
 import {
   antoineBoilingPointC,
   antoineVaporPressureKpa,
@@ -81,7 +86,22 @@ export type RidgeTaskId =
   | 'ridge-calc-mean-pressure'
   | 'ridge-estimate-elevation'
   | 'ridge-compare-camps'
-  | 'ridge-explain-boiling-point';
+  | 'ridge-explain-boiling-point'
+  | 'exp-wind-shielded'
+  | 'exp-gust-1'
+  | 'exp-gust-2'
+  | 'exp-fuel-conserved'
+  | 'exp-hearth-steady'
+  | 'exp-gear-valid'
+  | 'exp-gear-inspected'
+  | 'exp-pump-powered'
+  | 'exp-probe-stable'
+  | 'exp-probe-calibrated'
+  | 'exp-three-samples'
+  | 'exp-mean-pressure'
+  | 'exp-elevation-verified'
+  | 'exp-boiling-explained'
+  | 'exp-final-certified';
 
 export type BoilingExplanationChoice =
   | 'lower-pressure'
@@ -171,6 +191,7 @@ export interface RidgeProgressState {
   probeDriftC: number;
   boilingTubes: BoilingTubeState[];
   notebook: RidgeNotebookState;
+  finalReport: FinalExpeditionReport | null;
   fieldNote: string;
 }
 
@@ -233,6 +254,21 @@ export function createInitialRidgeProgress(): RidgeProgressState {
       { id: 'ridge-estimate-elevation', number: 43, label: 'Estimate elevation (~3,001 m)', completed: false },
       { id: 'ridge-compare-camps', number: 44, label: 'Compare both camps side by side', completed: false },
       { id: 'ridge-explain-boiling-point', number: 45, label: 'Explain lower boiling point', completed: false },
+      { id: 'exp-wind-shielded', number: 46, label: 'Expedition: Wind managed', completed: false },
+      { id: 'exp-gust-1', number: 47, label: 'Expedition: Gust 1', completed: false },
+      { id: 'exp-gust-2', number: 48, label: 'Expedition: Gust 2', completed: false },
+      { id: 'exp-fuel-conserved', number: 49, label: 'Expedition: Fuel conserved', completed: false },
+      { id: 'exp-hearth-steady', number: 50, label: 'Expedition: Hearth steady', completed: false },
+      { id: 'exp-gear-valid', number: 51, label: 'Expedition: Gear train', completed: false },
+      { id: 'exp-gear-inspected', number: 52, label: 'Expedition: Pre-start checks', completed: false },
+      { id: 'exp-pump-powered', number: 53, label: 'Expedition: Pump powered', completed: false },
+      { id: 'exp-probe-stable', number: 54, label: 'Expedition: Probe stable', completed: false },
+      { id: 'exp-probe-calibrated', number: 55, label: 'Expedition: Probe calibrated', completed: false },
+      { id: 'exp-three-samples', number: 56, label: 'Expedition: Three samples', completed: false },
+      { id: 'exp-mean-pressure', number: 57, label: 'Expedition: Mean & pressure', completed: false },
+      { id: 'exp-elevation-verified', number: 58, label: 'Expedition: Elevation verified', completed: false },
+      { id: 'exp-boiling-explained', number: 59, label: 'Expedition: Principle verified', completed: false },
+      { id: 'exp-final-certified', number: 60, label: 'Expedition: Final survey report', completed: false },
     ],
     binCharcoal: RIDGE_INITIAL_BIN_CHARCOAL,
     bagCharcoal: RIDGE_INITIAL_BAG_CHARCOAL,
@@ -304,6 +340,7 @@ export function createInitialRidgeProgress(): RidgeProgressState {
       explanationChoice: null,
       explanationCorrect: false,
     },
+    finalReport: null,
     fieldNote:
       'Arrived at snowy High Ridge Hearth. Explore the workshop, check the Wind Gauge, and position the movable Wind Shield.',
   };
@@ -945,6 +982,49 @@ export function onRidgeExplainBoilingPoint(
     };
   }
   return next;
+}
+
+export function onCertifyFinalExpedition(
+  state: RidgeProgressState,
+  foothillState: CampProgressState
+): RidgeProgressState {
+  const report = evaluateFinalExpedition(state, foothillState);
+  let next: RidgeProgressState = {
+    ...state,
+    finalReport: report,
+  };
+
+  for (const check of report.checks) {
+    if (check.passed) {
+      next = markRidgeTask(next, check.id);
+    }
+  }
+
+  if (report.allPassed) {
+    next = markRidgeTask(
+      next,
+      'exp-final-certified',
+      `Final Expedition certified! Title: ${report.masteryTitle} (${report.score}/100). Height difference (+${Math.round(report.measuredHeightDifferenceM).toLocaleString()} m) revealed on the Survey Map!`
+    );
+  } else {
+    next = {
+      ...next,
+      fieldNote: `Final Expedition incomplete: ${report.failedChecks.length} check(s) failed. Retry failed checks.`,
+    };
+  }
+
+  return next;
+}
+
+export function onRetryFinalExpedition(
+  state: RidgeProgressState
+): RidgeProgressState {
+  if (!state.finalReport) return state;
+  return {
+    ...state,
+    finalReport: null,
+    fieldNote: 'Retrying failed final expedition checks. Minimal hints active.',
+  };
 }
 
 /**

@@ -54,6 +54,7 @@ import {
   isRidgeProbeStable,
   isRidgeTaskCompleted,
   onAcceptRidgeCalibration,
+  onCertifyFinalExpedition,
   onCheckGustForecast,
   onConfirmRidgeShelter,
   onInspectRidgeGear,
@@ -61,6 +62,7 @@ import {
   onOpenRidgeStation,
   onReadWindDirection,
   onRestoreGustCheckpoint,
+  onRetryFinalExpedition,
   onRidgeAdjustCalibration,
   onRidgeCalculateMeanAndPressure,
   onRidgeCollectCharcoal,
@@ -606,9 +608,34 @@ export function App() {
               })}
             </div>
 
-            <footer className="text-center text-xs text-stone-400">
-              Select an available camp to set up your hearth and begin measuring.
-            </footer>
+            {ridgeProgress.finalReport?.allPassed ? (
+              <footer
+                aria-label="Map Measured Height Difference"
+                className="bg-stone-900/95 border border-amber-500/60 rounded-sm px-4 py-2.5 text-center text-xs text-amber-100 flex flex-wrap items-center justify-center gap-4"
+              >
+                <span className="font-semibold text-emerald-300">
+                  Measured Height Difference: +
+                  {Math.round(
+                    ridgeProgress.finalReport.measuredHeightDifferenceM
+                  ).toLocaleString()}{' '}
+                  m
+                </span>
+                <span className="text-stone-300">
+                  ({Math.round(ridgeProgress.finalReport.foothillSummary.elevationM)} m →{' '}
+                  {Math.round(
+                    ridgeProgress.finalReport.ridgeSummary.elevationM
+                  ).toLocaleString()}{' '}
+                  m)
+                </span>
+                <span className="px-2 py-0.5 rounded-sm bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
+                  {ridgeProgress.finalReport.masteryTitle} ({ridgeProgress.finalReport.score}/100)
+                </span>
+              </footer>
+            ) : (
+              <footer className="text-center text-xs text-stone-400">
+                Select an available camp to set up your hearth and begin measuring.
+              </footer>
+            )}
           </section>
         )}
 
@@ -1153,6 +1180,7 @@ export function App() {
                   <RidgeSurveyPanel
                     tubes={ridgeProgress.boilingTubes}
                     notebook={ridgeProgress.notebook}
+                    finalReport={ridgeProgress.finalReport}
                     foothillElevationM={campProgress.notebook.estimatedElevationM}
                     onCalculateMeanPressure={() =>
                       updateRidgeMilestone((prev) =>
@@ -1169,6 +1197,14 @@ export function App() {
                       updateRidgeMilestone((prev) =>
                         onRidgeExplainBoilingPoint(prev, choice)
                       )
+                    }
+                    onCertifyExpedition={() =>
+                      updateRidgeMilestone((prev) =>
+                        onCertifyFinalExpedition(prev, campProgress)
+                      )
+                    }
+                    onRetryExpedition={() =>
+                      updateRidgeMilestone((prev) => onRetryFinalExpedition(prev))
                     }
                   />
                 )}

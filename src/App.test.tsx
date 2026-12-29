@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { createInitialCampProgress } from './game/campProgress';
+import { createInitialRidgeProgress } from './game/ridgeProgress';
 import { SAVE_STORAGE_KEY, saveGameState } from './game/saveStorage';
 
 function createMockContext2D(): CanvasRenderingContext2D {
@@ -262,10 +263,48 @@ describe('App menu navigation and scenes', () => {
     expect(screen.getByRole('heading', { name: 'High Ridge Hearth' })).toBeInTheDocument();
     expect(screen.getByLabelText('Charcoal Counts')).toHaveTextContent(/Bin:\s*80/i);
     expect(screen.getByLabelText('Charcoal Counts')).toHaveTextContent(/Bag:\s*15/i);
-    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/0\/45/);
+    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/0\/60/);
     expect(screen.getByLabelText('Gust Forecast Banner')).toBeInTheDocument();
     expect(screen.getByLabelText('Wind Shield Heat Status')).toHaveTextContent(
       /Exposed.*-26°C\/s/i
     );
+  });
+
+  it('reveals the measured height difference and mastery title on the map after final expedition certification', () => {
+    const ridge = createInitialRidgeProgress();
+    ridge.finalReport = {
+      checks: [],
+      failedChecks: [],
+      allPassed: true,
+      score: 96,
+      masteryTitle: 'Grand Alpine Hypsometrist',
+      foothillSummary: {
+        campName: 'Foothill Forge',
+        meanTempC: 97.81,
+        pressureKpa: 93.65,
+        elevationM: 659,
+      },
+      ridgeSummary: {
+        campName: 'High Ridge Hearth',
+        meanTempC: 90.03,
+        pressureKpa: 70.1,
+        elevationM: 3002,
+      },
+      measuredHeightDifferenceM: 2343,
+    };
+
+    saveGameState({
+      selectedCamp: 'high-ridge-hearth',
+      highRidgeUnlocked: true,
+      bestStars: { 'foothill-forge': 3, 'high-ridge-hearth': 3 },
+      campProgress: createInitialCampProgress(),
+      ridgeProgress: ridge,
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    const banner = screen.getByLabelText('Map Measured Height Difference');
+    expect(banner).toHaveTextContent(/2,343 m/i);
+    expect(banner).toHaveTextContent(/Grand Alpine Hypsometrist/i);
   });
 });
