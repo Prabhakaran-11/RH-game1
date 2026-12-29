@@ -1,10 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
+import { HeatDial } from './components/HeatDial';
 import {
+  AirflowLevel,
   CampProgressState,
+  HOPPER_MAX_CHARCOAL,
   createInitialCampProgress,
+  isTaskCompleted,
   onCollectCharcoal,
+  onConfirmSteadyHearth,
+  onLightHearth,
+  onLoadHopper,
   onOpenStation,
+  onPumpBellows,
   onReadAssignment,
+  onRefillBagFromBin,
+  onSetAirflow,
+  onVentHeat,
+  stepHearthSimulation,
 } from './game/campProgress';
 import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/hypsometry';
@@ -91,6 +103,15 @@ export function App() {
       setActiveStation(null);
       setCampProgress(createInitialCampProgress());
     }
+  }, [screen]);
+
+  // Step gradual fuel burn, temperature, and 10s band-hold timer while in camp
+  useEffect(() => {
+    if (screen !== 'camp') return;
+    const id = window.setInterval(() => {
+      setCampProgress((prev) => stepHearthSimulation(prev, 0.1));
+    }, 100);
+    return () => window.clearInterval(id);
   }, [screen]);
 
   // Keyboard controls for walking, jumping, interacting, and closing panels
@@ -363,7 +384,7 @@ export function App() {
 
                 <aside
                   aria-label="Task Card"
-                  className="bg-stone-950/80 border border-amber-800/40 rounded-sm px-3 py-2 text-xs text-stone-200"
+                  className="pointer-events-auto bg-stone-950/80 border border-amber-800/40 rounded-sm px-3 py-2 text-xs text-stone-200 max-h-40 overflow-y-auto"
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span className="uppercase tracking-wider text-[10px] font-semibold text-amber-400">
@@ -400,6 +421,15 @@ export function App() {
                 >
                   Back to Map
                 </button>
+
+                <HeatDial
+                  hearthTemp={campProgress.hearthTemp}
+                  hopperCharcoal={campProgress.hopperCharcoal}
+                  hearthLit={campProgress.hearthLit}
+                  steadyHoldSeconds={campProgress.steadyHoldSeconds}
+                  overheated={campProgress.overheated}
+                  outOfFuel={campProgress.outOfFuel}
+                />
 
                 <aside
                   aria-label="Field Note"
@@ -461,20 +491,130 @@ export function App() {
                     <span className="text-xs text-amber-200">
                       Bin: {campProgress.binCharcoal} · Bag: {campProgress.bagCharcoal}
                     </span>
-                    <button
-                      type="button"
-                      disabled={
-                        campProgress.tasks.find((t) => t.id === 'collect-charcoal')
-                          ?.completed
-                      }
-                      onClick={() => setCampProgress((prev) => onCollectCharcoal(prev))}
-                      className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs transition cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      {campProgress.tasks.find((t) => t.id === 'collect-charcoal')
-                        ?.completed
-                        ? 'Charcoal Collected'
-                        : 'Collect Charcoal'}
-                    </button>
+                    <div className="flex gap-2">
+                      {!isTaskCompleted(campProgress, 'collect-charcoal') ? (
+                        <button
+                          type="button"
+                          onClick={() => setCampProgress((prev) => onCollectCharcoal(prev))}
+                          className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold text-xs transition cursor-pointer"
+                        >
+                          Collect Charcoal
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={campProgress.binCharcoal <= 0}
+                          onClick={() => setCampProgress((prev) => onRefillBagFromBin(prev))}
+                          className="px-3 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 disabled:opacity-50 text-amber-100 border border-amber-700/40 font-semibold text-xs transition cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          Refill Bag (+20)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {activeStation.id === 'hearth' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-3">
+                    <div className="flex items-center justify-between text-xs text-amber-200">
+                      <span>
+                        Hopper: {Math.round(campProgress.hopperCharcoal)}/{HOPPER_MAX_CHARCOAL} · Bag:{' '}
+                        {campProgress.bagCharcoal}
+                      </span>
+                      <span>
+                        {campProgress.hearthLit ? 'Lit' : 'Unlit'} ·{' '}
+                        {Math.round(campProgress.hearthTemp)}°C
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={
+                          campProgress.bagCharcoal <= 0 ||
+                          campProgress.hopperCharcoal >= HOPPER_MAX_CHARCOAL
+                        }
+                        onClick={() => setCampProgress((prev) => onLoadHopper(prev))}
+                        className="px-3 py-1.5 rounded-sm bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        Load Charcoal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={campProgress.hearthLit || campProgress.hopperCharcoal <= 0}
+                        onClick={() => setCampProgress((prev) => onLightHearth(prev))}
+                        className="px-3 py-1.5 rounded-sm bg-orange-600 hover:bg-orange-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {campProgress.hearthLit ? 'Hearth Lit' : 'Light Hearth'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCampProgress((prev) => onVentHeat(prev))}
+                        className="px-3 py-1.5 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium text-xs cursor-pointer"
+                      >
+                        Vent Heat
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          !isTaskCompleted(campProgress, 'hold-band-10s') ||
+                          isTaskCompleted(campProgress, 'confirm-steady')
+                        }
+                        onClick={() => setCampProgress((prev) => onConfirmSteadyHearth(prev))}
+                        className="px-3 py-1.5 rounded-sm bg-emerald-600 hover:bg-emerald-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {isTaskCompleted(campProgress, 'confirm-steady')
+                          ? 'Hearth Stabilized'
+                          : 'Confirm Steady Hearth'}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-stone-400">
+                      Recovery: If overheating, vent heat or lower airflow. If out of fuel,
+                      refill at the Charcoal Bin, load the hopper, and relight.
+                    </p>
+                  </div>
+                )}
+
+                {activeStation.id === 'bellows' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCampProgress((prev) => onPumpBellows(prev))}
+                        className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold text-xs cursor-pointer"
+                      >
+                        Pump Bellows (+Heat)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCampProgress((prev) => onVentHeat(prev))}
+                        className="px-3 py-2 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 font-medium text-xs cursor-pointer"
+                      >
+                        Vent Heat
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-stone-300">Airflow Damper:</span>
+                      <div className="flex gap-1.5">
+                        {(['low', 'medium', 'high'] as AirflowLevel[]).map((level) => (
+                          <button
+                            key={level}
+                            type="button"
+                            onClick={() => setCampProgress((prev) => onSetAirflow(prev, level))}
+                            className={`px-2.5 py-1 rounded-sm text-xs font-semibold capitalize cursor-pointer border ${
+                              campProgress.airflow === level
+                                ? 'bg-amber-500 text-stone-950 border-amber-400'
+                                : 'bg-stone-800 text-stone-200 border-stone-700 hover:bg-stone-700'
+                            }`}
+                          >
+                            {level}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-stone-400">
+                      Hold the dial needle in the green band (240–320°C) for 10 seconds. Set
+                      Airflow to Low or Vent Heat to recover from overheating.
+                    </p>
                   </div>
                 )}
               </div>

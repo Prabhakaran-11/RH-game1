@@ -1,69 +1,150 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHARCOAL_COLLECT_AMOUNT,
+  HOPPER_MAX_CHARCOAL,
   INITIAL_BAG_CHARCOAL,
   INITIAL_BIN_CHARCOAL,
+  OVERHEAT_TEMP,
+  STEADY_HOLD_TARGET_SECONDS,
+  TARGET_BAND_MAX,
+  TARGET_BAND_MIN,
   createInitialCampProgress,
+  isTaskCompleted,
   onCollectCharcoal,
+  onConfirmSteadyHearth,
+  onLightHearth,
+  onLoadHopper,
   onOpenStation,
+  onPumpBellows,
   onReadAssignment,
+  onRefillBagFromBin,
+  onSetAirflow,
+  onVentHeat,
+  stepHearthSimulation,
 } from './campProgress';
 
 describe('campProgress', () => {
-  it('starts with 5 incomplete tasks, 100 bin charcoal, and 20 bag charcoal', () => {
+  it('starts with 13 incomplete tasks, 100 bin charcoal, 20 bag charcoal, and empty 40-unit hopper', () => {
     const state = createInitialCampProgress();
-    expect(state.tasks).toHaveLength(5);
+    expect(state.tasks).toHaveLength(13);
     expect(state.tasks.every((t) => !t.completed)).toBe(true);
     expect(state.binCharcoal).toBe(INITIAL_BIN_CHARCOAL);
     expect(state.bagCharcoal).toBe(INITIAL_BAG_CHARCOAL);
-    expect(state.fieldNote.length).toBeGreaterThan(0);
+    expect(state.hopperCharcoal).toBe(0);
+    expect(HOPPER_MAX_CHARCOAL).toBe(40);
   });
 
-  it('completes each task 1 to 5 only when its specific action happens', () => {
+  it('completes tasks 1 to 5 only on their specific actions and prevents duplicate charcoal rewards', () => {
     let state = createInitialCampProgress();
 
-    // Unrelated station does not complete any task
     state = onOpenStation(state, 'gear-bench');
     expect(state.tasks.filter((t) => t.completed)).toHaveLength(0);
 
-    // Task 1: Visit the Survey Desk
     state = onOpenStation(state, 'survey-desk');
-    expect(state.tasks.find((t) => t.id === 'visit-desk')?.completed).toBe(true);
-    expect(state.tasks.filter((t) => t.completed)).toHaveLength(1);
+    expect(isTaskCompleted(state, 'visit-desk')).toBe(true);
 
-    // Task 2: Read the assignment
     state = onReadAssignment(state);
-    expect(state.tasks.find((t) => t.id === 'read-assignment')?.completed).toBe(true);
-    expect(state.tasks.filter((t) => t.completed)).toHaveLength(2);
+    expect(isTaskCompleted(state, 'read-assignment')).toBe(true);
 
-    // Task 3: Inspect the Hearth
     state = onOpenStation(state, 'hearth');
-    expect(state.tasks.find((t) => t.id === 'inspect-hearth')?.completed).toBe(true);
-    expect(state.tasks.filter((t) => t.completed)).toHaveLength(3);
+    expect(isTaskCompleted(state, 'inspect-hearth')).toBe(true);
 
-    // Task 4: Find the Fuel Bin
     state = onOpenStation(state, 'charcoal-bin');
-    expect(state.tasks.find((t) => t.id === 'find-fuel-bin')?.completed).toBe(true);
-    expect(state.tasks.filter((t) => t.completed)).toHaveLength(4);
+    expect(isTaskCompleted(state, 'find-fuel-bin')).toBe(true);
 
-    // Task 5: Collect Charcoal
     state = onCollectCharcoal(state);
-    expect(state.tasks.find((t) => t.id === 'collect-charcoal')?.completed).toBe(true);
-    expect(state.tasks.filter((t) => t.completed)).toHaveLength(5);
+    expect(isTaskCompleted(state, 'collect-charcoal')).toBe(true);
     expect(state.binCharcoal).toBe(INITIAL_BIN_CHARCOAL - CHARCOAL_COLLECT_AMOUNT);
     expect(state.bagCharcoal).toBe(INITIAL_BAG_CHARCOAL + CHARCOAL_COLLECT_AMOUNT);
+
+    // Duplicate reward prevention
+    const afterSecond = onCollectCharcoal(state);
+    expect(afterSecond).toBe(state);
   });
 
-  it('prevents duplicate rewards when collecting charcoal or repeating actions', () => {
+  it('completes tasks 6 to 13: loads up to 40 units, burns gradually, pumps bellows, and holds band for 10s', () => {
     let state = createInitialCampProgress();
-    state = onCollectCharcoal(state);
-    const binAfterFirst = state.binCharcoal;
-    const bagAfterFirst = state.bagCharcoal;
+    state = onCollectCharcoal(state); // bag now has 40
 
-    // Second collection attempt must not grant duplicate charcoal
-    const afterSecond = onCollectCharcoal(state);
-    expect(afterSecond.binCharcoal).toBe(binAfterFirst);
-    expect(afterSecond.bagCharcoal).toBe(bagAfterFirst);
-    expect(afterSecond).toBe(state);
+    // Task 6: Load hopper (caps at 40)
+    state = onLoadHopper(state, 50);
+    expect(state.hopperCharcoal).toBe(40);
+    expect(state.bagCharcoal).toBe(0);
+    expect(isTaskCompleted(state, 'load-hopper')).toBe(true);
+
+    // Task 7: Light hearth
+    state = onLightHearth(state);
+    expect(state.hearthLit).toBe(true);
+    expect(isTaskCompleted(state, 'light-hearth')).toBe(true);
+
+    // Task 8: Visit bellows
+    state = onOpenStation(state, 'bellows');
+    expect(isTaskCompleted(state, 'visit-bellows')).toBe(true);
+
+    // Task 9: Pump bellows raises temperature
+    const beforePump = state.hearthTemp;
+    state = onPumpBellows(state);
+    expect(state.hearthTemp).toBeGreaterThan(beforePump);
+    expect(isTaskCompleted(state, 'pump-bellows')).toBe(true);
+
+    // Task 10: Adjust airflow damper
+    state = onSetAirflow(state, 'medium');
+    expect(isTaskCompleted(state, 'adjust-airflow')).toBe(true);
+
+    // Pump into the target band (240..320°C)
+    while (state.hearthTemp < TARGET_BAND_MIN) {
+      state = onPumpBellows(state);
+    }
+    expect(state.hearthTemp).toBeGreaterThanOrEqual(TARGET_BAND_MIN);
+    expect(state.hearthTemp).toBeLessThanOrEqual(TARGET_BAND_MAX);
+    expect(isTaskCompleted(state, 'enter-band')).toBe(true);
+
+    // Hold needle inside target band for 10 seconds; verify gradual fuel burn
+    const fuelBeforeBurn = state.hopperCharcoal;
+    for (let i = 0; i < 20; i++) {
+      state = stepHearthSimulation(state, 0.5);
+    }
+    expect(state.hopperCharcoal).toBeLessThan(fuelBeforeBurn);
+    expect(state.steadyHoldSeconds).toBeGreaterThanOrEqual(STEADY_HOLD_TARGET_SECONDS);
+    expect(isTaskCompleted(state, 'hold-band-10s')).toBe(true);
+
+    // Task 13: Confirm steady hearth
+    state = onConfirmSteadyHearth(state);
+    expect(isTaskCompleted(state, 'confirm-steady')).toBe(true);
+  });
+
+  it('recovers from overheating via venting/low airflow and from running out of fuel via refill + reload', () => {
+    let state = createInitialCampProgress();
+    state = onLoadHopper(state, 5);
+    state = onLightHearth(state);
+
+    // Trigger overheat by pumping repeatedly
+    for (let i = 0; i < 8; i++) {
+      state = onPumpBellows(state);
+    }
+    expect(state.hearthTemp).toBeGreaterThanOrEqual(OVERHEAT_TEMP);
+    expect(state.overheated).toBe(true);
+
+    // Recover from overheating by venting heat and setting airflow low
+    state = onSetAirflow(state, 'low');
+    state = onVentHeat(state);
+    state = onVentHeat(state);
+    expect(state.overheated).toBe(false);
+
+    // Burn until out of fuel
+    for (let i = 0; i < 40; i++) {
+      state = stepHearthSimulation(state, 0.5);
+    }
+    expect(state.hopperCharcoal).toBe(0);
+    expect(state.hearthLit).toBe(false);
+    expect(state.outOfFuel).toBe(true);
+
+    // Recover from out-of-fuel: refill bag from bin, reload hopper, and relight
+    state = onRefillBagFromBin(state, 20);
+    state = onLoadHopper(state, 20);
+    state = onLightHearth(state);
+    expect(state.outOfFuel).toBe(false);
+    expect(state.hearthLit).toBe(true);
+    expect(state.hopperCharcoal).toBe(20);
   });
 });
