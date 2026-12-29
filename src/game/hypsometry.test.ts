@@ -37,4 +37,12 @@ describe('hypsometry', () => {
     expect(elevationM).toBeGreaterThan(655);
     expect(elevationM).toBeLessThan(665);
   });
+
+  it('computes about 90°C boiling point and 3,001 meters elevation at 70.1 kPa', () => {
+    const bp = antoineBoilingPointC(70.1);
+    const elev = elevationFromPressureIsa(70.1);
+    expect(bp).toBeCloseTo(90.0, 1);
+    expect(elev).toBeGreaterThan(2995);
+    expect(elev).toBeLessThan(3008);
+  });
 });

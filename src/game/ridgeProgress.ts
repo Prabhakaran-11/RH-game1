@@ -1,12 +1,17 @@
 import {
   AMBIENT_TEMP,
   AirflowLevel,
+  BOIL_STABILIZE_SECONDS,
+  BoilingTubeState,
   DIAL_MAX_TEMP,
   HOPPER_MAX_CHARCOAL,
   OVERHEAT_TEMP,
+  PUMP_FLOW_ML_PER_SEC,
   STEADY_HOLD_TARGET_SECONDS,
   TARGET_BAND_MAX,
   TARGET_BAND_MIN,
+  TUBE_MAX_ML,
+  TubeId,
 } from './campProgress';
 import {
   SixSlotGearConfig,
@@ -14,10 +19,22 @@ import {
   evaluateCompoundGearTrain,
 } from './compoundGearTrain';
 import {
+  antoineBoilingPointC,
+  antoineVaporPressureKpa,
+  elevationFromPressureIsa,
+} from './hypsometry';
+import {
   RidgeStationId,
   ShieldPosition,
   WindDirection,
 } from './ridgeWorkshopRenderer';
+import {
+  CalibrationBath,
+  ThermometerCalibrationState,
+  createInitialThermometerState,
+  evaluateCalibration,
+  stepProbeDelay,
+} from './thermometerCalibration';
 
 export type RidgeTaskId =
   | 'ridge-visit-desk'
@@ -49,7 +66,36 @@ export type RidgeTaskId =
   | 'ridge-inspect-speed'
   | 'ridge-inspect-torque'
   | 'ridge-inspect-lubrication'
-  | 'ridge-start-pump';
+  | 'ridge-start-pump'
+  | 'ridge-visit-thermometer'
+  | 'ridge-warm-probe'
+  | 'ridge-adjust-calibration'
+  | 'ridge-accept-calibration'
+  | 'ridge-inspect-water-tank'
+  | 'ridge-fill-three-samples'
+  | 'ridge-inspect-boiling-tubes'
+  | 'ridge-stabilize-90c'
+  | 'ridge-record-sample-1'
+  | 'ridge-record-sample-2'
+  | 'ridge-record-sample-3'
+  | 'ridge-calc-mean-pressure'
+  | 'ridge-estimate-elevation'
+  | 'ridge-compare-camps'
+  | 'ridge-explain-boiling-point';
+
+export type BoilingExplanationChoice =
+  | 'lower-pressure'
+  | 'colder-air'
+  | 'less-charcoal';
+
+export interface RidgeNotebookState {
+  meanTempC: number | null;
+  computedPressureKpa: number | null;
+  estimatedElevationM: number | null;
+  comparedCamps: boolean;
+  explanationChoice: BoilingExplanationChoice | null;
+  explanationCorrect: boolean;
+}
 
 export interface GustEvent {
   id: 1 | 2;
@@ -120,14 +166,20 @@ export interface RidgeProgressState {
   inspectedTorque: boolean;
   inspectedLubrication: boolean;
   ridgePumpRunning: boolean;
+  thermometer: ThermometerCalibrationState;
+  probeWarmupSeconds: number;
+  probeDriftC: number;
+  boilingTubes: BoilingTubeState[];
+  notebook: RidgeNotebookState;
   fieldNote: string;
 }
 
 export const RIDGE_INITIAL_BIN_CHARCOAL = 80;
 export const RIDGE_INITIAL_BAG_CHARCOAL = 15;
 export const RIDGE_INITIAL_WATER_TANK_ML = 2500;
-export const RIDGE_PRESSURE_KPA = 79.5;
+export const RIDGE_PRESSURE_KPA = 70.1;
 export const RIDGE_AMBIENT_TEMP = 2;
+export const PROBE_WARMUP_REQUIRED_SECONDS = 5;
 
 export const EXPOSED_COOLING_RATE_C_PER_SEC = 26;
 export const SHIELDED_COOLING_RATE_C_PER_SEC = 8;
@@ -166,6 +218,21 @@ export function createInitialRidgeProgress(): RidgeProgressState {
       { id: 'ridge-inspect-torque', number: 28, label: 'Inspect output torque (3.75×)', completed: false },
       { id: 'ridge-inspect-lubrication', number: 29, label: 'Inspect bearing lubrication', completed: false },
       { id: 'ridge-start-pump', number: 30, label: 'Start the Ridge Water Pump', completed: false },
+      { id: 'ridge-visit-thermometer', number: 31, label: 'Visit Ridge Thermometer', completed: false },
+      { id: 'ridge-warm-probe', number: 32, label: 'Warm cold probe until stable', completed: false },
+      { id: 'ridge-adjust-calibration', number: 33, label: 'Adjust Zero & Scale within ±0.3°C', completed: false },
+      { id: 'ridge-accept-calibration', number: 34, label: 'Accept Ridge calibration', completed: false },
+      { id: 'ridge-inspect-water-tank', number: 35, label: 'Inspect Ridge Water Tank', completed: false },
+      { id: 'ridge-fill-three-samples', number: 36, label: 'Fill three water samples', completed: false },
+      { id: 'ridge-inspect-boiling-tubes', number: 37, label: 'Inspect Ridge Boiling Tubes', completed: false },
+      { id: 'ridge-stabilize-90c', number: 38, label: 'Stabilize boil near 90.0°C', completed: false },
+      { id: 'ridge-record-sample-1', number: 39, label: 'Record Sample 1 reading', completed: false },
+      { id: 'ridge-record-sample-2', number: 40, label: 'Record Sample 2 reading', completed: false },
+      { id: 'ridge-record-sample-3', number: 41, label: 'Record Sample 3 reading', completed: false },
+      { id: 'ridge-calc-mean-pressure', number: 42, label: 'Calculate mean & pressure (kPa)', completed: false },
+      { id: 'ridge-estimate-elevation', number: 43, label: 'Estimate elevation (~3,001 m)', completed: false },
+      { id: 'ridge-compare-camps', number: 44, label: 'Compare both camps side by side', completed: false },
+      { id: 'ridge-explain-boiling-point', number: 45, label: 'Explain lower boiling point', completed: false },
     ],
     binCharcoal: RIDGE_INITIAL_BIN_CHARCOAL,
     bagCharcoal: RIDGE_INITIAL_BAG_CHARCOAL,
@@ -194,6 +261,49 @@ export function createInitialRidgeProgress(): RidgeProgressState {
     inspectedTorque: false,
     inspectedLubrication: false,
     ridgePumpRunning: false,
+    thermometer: createInitialThermometerState(),
+    probeWarmupSeconds: 0,
+    probeDriftC: 1.2,
+    boilingTubes: [
+      {
+        id: 'tube-1',
+        label: 'Sample 1',
+        valveOpen: false,
+        waterMl: 0,
+        tempC: RIDGE_AMBIENT_TEMP,
+        boilingStableSeconds: 0,
+        isStabilized: false,
+        recordedReadingC: null,
+      },
+      {
+        id: 'tube-2',
+        label: 'Sample 2',
+        valveOpen: false,
+        waterMl: 0,
+        tempC: RIDGE_AMBIENT_TEMP,
+        boilingStableSeconds: 0,
+        isStabilized: false,
+        recordedReadingC: null,
+      },
+      {
+        id: 'tube-3',
+        label: 'Sample 3',
+        valveOpen: false,
+        waterMl: 0,
+        tempC: RIDGE_AMBIENT_TEMP,
+        boilingStableSeconds: 0,
+        isStabilized: false,
+        recordedReadingC: null,
+      },
+    ],
+    notebook: {
+      meanTempC: null,
+      computedPressureKpa: null,
+      estimatedElevationM: null,
+      comparedCamps: false,
+      explanationChoice: null,
+      explanationCorrect: false,
+    },
     fieldNote:
       'Arrived at snowy High Ridge Hearth. Explore the workshop, check the Wind Gauge, and position the movable Wind Shield.',
   };
@@ -208,6 +318,10 @@ export function isRidgeTaskCompleted(
 
 export function isEquipmentShielded(state: RidgeProgressState): boolean {
   return state.shieldPosition === state.windDirection;
+}
+
+export function isRidgeProbeStable(state: RidgeProgressState): boolean {
+  return state.probeWarmupSeconds >= PROBE_WARMUP_REQUIRED_SECONDS;
 }
 
 export function getRidgeCoolingRate(state: RidgeProgressState): number {
@@ -289,6 +403,27 @@ export function onOpenRidgeStation(
       state,
       'ridge-visit-gear-bench',
       'At the 6-slot Ridge Gear Bench. Link two stages on a shared shaft (24T→36T, then 24T→60T) for 16 RPM CW.'
+    );
+  }
+  if (stationId === 'thermometer') {
+    return markRidgeTask(
+      state,
+      'ridge-visit-thermometer',
+      'Cold probe is drifting. Warm it up until the stability indicator turns green before calibration becomes available.'
+    );
+  }
+  if (stationId === 'water-tank') {
+    return markRidgeTask(
+      state,
+      'ridge-inspect-water-tank',
+      'Ridge Water Tank (2500 mL). Open valves while the 16 RPM pump runs to fill all three water samples.'
+    );
+  }
+  if (stationId === 'boiling-tube') {
+    return markRidgeTask(
+      state,
+      'ridge-inspect-boiling-tubes',
+      'Three ridge water samples. Heat until boiling stabilizes near 90.0°C (at 70.1 kPa) and record all three readings.'
     );
   }
   return state;
@@ -618,6 +753,200 @@ export function onStartRidgePump(
   return next;
 }
 
+export function onRidgeSelectBath(
+  state: RidgeProgressState,
+  bath: CalibrationBath
+): RidgeProgressState {
+  return {
+    ...state,
+    thermometer: { ...state.thermometer, activeBath: bath },
+  };
+}
+
+export function onRidgeAdjustCalibration(
+  state: RidgeProgressState,
+  patch: { zeroOffset?: number; scaleFactor?: number }
+): RidgeProgressState {
+  const thermometer: ThermometerCalibrationState = {
+    ...state.thermometer,
+    zeroOffset:
+      patch.zeroOffset !== undefined
+        ? Number(patch.zeroOffset.toFixed(2))
+        : state.thermometer.zeroOffset,
+    scaleFactor:
+      patch.scaleFactor !== undefined
+        ? Number(patch.scaleFactor.toFixed(3))
+        : state.thermometer.scaleFactor,
+  };
+  let next: RidgeProgressState = { ...state, thermometer };
+  if (evaluateCalibration(thermometer).withinTolerance) {
+    next = markRidgeTask(next, 'ridge-adjust-calibration');
+  }
+  return next;
+}
+
+export function onAcceptRidgeCalibration(
+  state: RidgeProgressState
+): RidgeProgressState {
+  if (!isRidgeProbeStable(state)) {
+    return {
+      ...state,
+      fieldNote:
+        'Calibration unavailable while the cold probe is drifting. Wait for the probe to warm up and stabilize.',
+    };
+  }
+  const check = evaluateCalibration(state.thermometer);
+  if (!check.withinTolerance) {
+    return {
+      ...state,
+      fieldNote:
+        'Both Ice Bath (0.0°C) and Hot Reference (100.0°C) corrected readings must stay within ±0.3°C.',
+    };
+  }
+  let next: RidgeProgressState = {
+    ...state,
+    thermometer: { ...state.thermometer, calibrated: true },
+  };
+  next = markRidgeTask(next, 'ridge-adjust-calibration');
+  next = markRidgeTask(
+    next,
+    'ridge-accept-calibration',
+    'Ridge thermometer calibrated! Heat three water samples and record their stable boiling points.'
+  );
+  return next;
+}
+
+export function onRidgeToggleSampleValve(
+  state: RidgeProgressState,
+  tubeId: TubeId
+): RidgeProgressState {
+  return {
+    ...state,
+    boilingTubes: state.boilingTubes.map((t) =>
+      t.id === tubeId ? { ...t, valveOpen: !t.valveOpen } : t
+    ),
+  };
+}
+
+export function onRidgeRecordSample(
+  state: RidgeProgressState,
+  tubeId: TubeId
+): RidgeProgressState {
+  const tube = state.boilingTubes.find((t) => t.id === tubeId);
+  if (!tube || tube.waterMl <= 0 || !tube.isStabilized) return state;
+
+  let next: RidgeProgressState = {
+    ...state,
+    boilingTubes: state.boilingTubes.map((t) =>
+      t.id === tubeId ? { ...t, recordedReadingC: tube.tempC } : t
+    ),
+  };
+  const count = next.boilingTubes.filter((t) => t.recordedReadingC !== null).length;
+  if (count >= 1) next = markRidgeTask(next, 'ridge-record-sample-1');
+  if (count >= 2) next = markRidgeTask(next, 'ridge-record-sample-2');
+  if (count >= 3) {
+    next = markRidgeTask(
+      next,
+      'ridge-record-sample-3',
+      'All three ridge samples recorded (~90.0°C)! Open the Ridge Survey Desk to calculate elevation and compare camps.'
+    );
+  }
+  return next;
+}
+
+export function onRidgeCalculateMeanAndPressure(
+  state: RidgeProgressState
+): RidgeProgressState {
+  const readings = state.boilingTubes
+    .map((t) => t.recordedReadingC)
+    .filter((v): v is number => v !== null);
+  if (readings.length < 3) return state;
+
+  const meanTempC = readings.reduce((s, v) => s + v, 0) / readings.length;
+  const computedPressureKpa = antoineVaporPressureKpa(meanTempC);
+
+  let next: RidgeProgressState = {
+    ...state,
+    notebook: {
+      ...state.notebook,
+      meanTempC,
+      computedPressureKpa,
+    },
+  };
+  next = markRidgeTask(
+    next,
+    'ridge-calc-mean-pressure',
+    `Mean: ${meanTempC.toFixed(2)}°C → Pressure: ${computedPressureKpa.toFixed(2)} kPa.`
+  );
+  return next;
+}
+
+export function onRidgeEstimateElevation(
+  state: RidgeProgressState
+): RidgeProgressState {
+  if (state.notebook.computedPressureKpa === null) return state;
+  const estimatedElevationM = elevationFromPressureIsa(
+    state.notebook.computedPressureKpa
+  );
+  let next: RidgeProgressState = {
+    ...state,
+    notebook: {
+      ...state.notebook,
+      estimatedElevationM,
+    },
+  };
+  next = markRidgeTask(
+    next,
+    'ridge-estimate-elevation',
+    `High Ridge Hearth elevation estimated at ${Math.round(estimatedElevationM).toLocaleString()} m!`
+  );
+  return next;
+}
+
+export function onRidgeCompareCamps(
+  state: RidgeProgressState
+): RidgeProgressState {
+  let next: RidgeProgressState = {
+    ...state,
+    notebook: { ...state.notebook, comparedCamps: true },
+  };
+  next = markRidgeTask(
+    next,
+    'ridge-compare-camps',
+    'Compared Foothill Forge (93.65 kPa, 97.8°C, ~659 m) vs High Ridge Hearth (70.1 kPa, 90.0°C, ~3,001 m).'
+  );
+  return next;
+}
+
+export function onRidgeExplainBoilingPoint(
+  state: RidgeProgressState,
+  choice: BoilingExplanationChoice
+): RidgeProgressState {
+  const explanationCorrect = choice === 'lower-pressure';
+  let next: RidgeProgressState = {
+    ...state,
+    notebook: {
+      ...state.notebook,
+      explanationChoice: choice,
+      explanationCorrect,
+    },
+  };
+  if (explanationCorrect) {
+    next = markRidgeTask(
+      next,
+      'ridge-explain-boiling-point',
+      'Correct! Higher elevation means lower atmospheric pressure (70.1 kPa), so water boils at ~90.0°C instead of 97.8°C.'
+    );
+  } else {
+    next = {
+      ...next,
+      fieldNote:
+        'Not quite — compare the pressures side by side (93.65 kPa vs 70.1 kPa). Think about how air pressure affects boiling.',
+    };
+  }
+  return next;
+}
+
 /**
  * Steps ridge fuel burn and temperature. Exposed equipment suffers fast wind-chill
  * cooling (26°C/s) and a -75°C equilibrium penalty; shielded equipment cools slowly
@@ -733,6 +1062,91 @@ export function stepRidgeSimulation(
     gust1Survived,
     gust2Survived,
   };
+
+  // Cold probe warm-up & drift decay (warms up when hearth is lit or probe is warming)
+  const warmupRate = hearthLit ? 1.0 : 0.4;
+  const probeWarmupSeconds = Math.min(
+    PROBE_WARMUP_REQUIRED_SECONDS,
+    state.probeWarmupSeconds + dtSeconds * warmupRate
+  );
+  const remainingFrac = Math.max(
+    0,
+    1 - probeWarmupSeconds / PROBE_WARMUP_REQUIRED_SECONDS
+  );
+  const probeDriftC =
+    remainingFrac > 0
+      ? Number((Math.sin(probeWarmupSeconds * 4.5) * 1.2 * remainingFrac).toFixed(2))
+      : 0;
+  next.probeWarmupSeconds = probeWarmupSeconds;
+  next.probeDriftC = probeDriftC;
+  next.thermometer = stepProbeDelay(state.thermometer, dtSeconds);
+  if (probeWarmupSeconds >= PROBE_WARMUP_REQUIRED_SECONDS) {
+    next = markRidgeTask(
+      next,
+      'ridge-warm-probe',
+      'Cold probe warmed up and stabilized — calibration is now available!'
+    );
+  }
+
+  // Pump water into the 3 ridge samples and boil toward 70.1 kPa (~90.0°C)
+  const boilingPointC = antoineBoilingPointC(next.pressureKpa);
+  let waterTankMl = next.waterTankMl;
+  const updatedTubes = next.boilingTubes.map((tube) => {
+    let waterMl = tube.waterMl;
+    let tempC = tube.tempC;
+    let boilingStableSeconds = tube.boilingStableSeconds;
+    let isStabilized = tube.isStabilized;
+
+    if (next.ridgePumpRunning && tube.valveOpen && waterTankMl > 0 && waterMl < TUBE_MAX_ML) {
+      const flow = Math.min(
+        PUMP_FLOW_ML_PER_SEC * dtSeconds,
+        TUBE_MAX_ML - waterMl,
+        waterTankMl
+      );
+      waterMl += flow;
+      waterTankMl -= flow;
+    }
+
+    if (waterMl > 0 && next.hearthLit && next.hearthTemp >= 120) {
+      const heatRate = shielded ? 22 : 10;
+      tempC = Math.min(boilingPointC, tempC + heatRate * dtSeconds);
+      if (tempC >= boilingPointC - 0.15) {
+        boilingStableSeconds = Math.min(
+          BOIL_STABILIZE_SECONDS,
+          boilingStableSeconds + dtSeconds
+        );
+        if (boilingStableSeconds >= BOIL_STABILIZE_SECONDS) {
+          isStabilized = true;
+        }
+      }
+    } else {
+      tempC = Math.max(RIDGE_AMBIENT_TEMP, tempC - coolingRate * 0.4 * dtSeconds);
+      boilingStableSeconds = 0;
+      isStabilized = false;
+    }
+
+    return {
+      ...tube,
+      waterMl,
+      tempC,
+      boilingStableSeconds,
+      isStabilized,
+    };
+  });
+
+  next.waterTankMl = waterTankMl;
+  next.boilingTubes = updatedTubes;
+
+  if (updatedTubes.every((t) => t.waterMl >= 100)) {
+    next = markRidgeTask(next, 'ridge-fill-three-samples');
+  }
+  if (updatedTubes.some((t) => t.isStabilized)) {
+    next = markRidgeTask(
+      next,
+      'ridge-stabilize-90c',
+      `Ridge water sample stabilized near ${boilingPointC.toFixed(1)}°C (at ${next.pressureKpa} kPa)! Record all three readings.`
+    );
+  }
 
   if (inBand) {
     steadyHoldSeconds = Math.min(

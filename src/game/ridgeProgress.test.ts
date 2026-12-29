@@ -13,7 +13,9 @@ import {
   getGustForecast,
   getRidgeCoolingRate,
   isEquipmentShielded,
+  isRidgeProbeStable,
   isRidgeTaskCompleted,
+  onAcceptRidgeCalibration,
   onCheckGustForecast,
   onConfirmRidgeShelter,
   onInspectRidgeGear,
@@ -21,11 +23,18 @@ import {
   onOpenRidgeStation,
   onReadWindDirection,
   onRestoreGustCheckpoint,
+  onRidgeAdjustCalibration,
+  onRidgeCalculateMeanAndPressure,
   onRidgeCollectCharcoal,
+  onRidgeCompareCamps,
+  onRidgeEstimateElevation,
+  onRidgeExplainBoilingPoint,
   onRidgeLoadAndLight,
   onRidgeLoadFuel,
   onRidgePumpBellows,
+  onRidgeRecordSample,
   onRidgeSetAirflow,
+  onRidgeToggleSampleValve,
   onStartGustChallenge,
   onStartRidgePump,
   onUpdateRidgeGear,
@@ -99,7 +108,7 @@ describe('High Ridge Hearth snowy workshop & wind physics', () => {
     expect(initial.binCharcoal).toBe(RIDGE_INITIAL_BIN_CHARCOAL);
     expect(initial.bagCharcoal).toBe(RIDGE_INITIAL_BAG_CHARCOAL);
     expect(initial.waterTankMl).toBe(RIDGE_INITIAL_WATER_TANK_ML);
-    expect(initial.tasks).toHaveLength(30);
+    expect(initial.tasks).toHaveLength(45);
 
     // Compare cooling rate when unlit from 260°C: exposed vs shielded
     const exposedStart = { ...initial, hearthTemp: 260, shieldPosition: 'stowed' as const };
@@ -249,5 +258,88 @@ describe('High Ridge Hearth snowy workshop & wind physics', () => {
     state = onStartRidgePump(state);
     expect(state.ridgePumpRunning).toBe(true);
     expect(isRidgeTaskCompleted(state, 'ridge-start-pump')).toBe(true);
+  });
+
+  it('completes ridge tasks 31 to 45: cold probe drift/warm-up, calibration, 3 samples near 90°C at 70.1 kPa (~3,001 m), and camp comparison', () => {
+    let state = createInitialRidgeProgress();
+
+    // Task 31: Visit Ridge Thermometer; probe starts cold & drifting
+    state = onOpenRidgeStation(state, 'thermometer');
+    expect(isRidgeTaskCompleted(state, 'ridge-visit-thermometer')).toBe(true);
+    expect(isRidgeProbeStable(state)).toBe(false);
+    expect(state.probeDriftC).not.toBe(0);
+
+    // Calibration blocked while cold probe is drifting
+    state = onRidgeAdjustCalibration(state, { zeroOffset: 1.4, scaleFactor: 0.966 });
+    state = onAcceptRidgeCalibration(state);
+    expect(state.thermometer.calibrated).toBe(false);
+
+    // Light shielded hearth and run ridge pump
+    state = onMoveWindShield(state, 'west');
+    state = onRidgeCollectCharcoal(state, 20);
+    state = onRidgeLoadAndLight(state);
+    state = onUpdateRidgeGear(state, {
+      slot1Stage1Driver: 24,
+      slot3Stage1Output: 36,
+      slot4Stage2Driver: 24,
+      slot6Stage2Output: 60,
+      lubricated: true,
+    });
+    state = onInspectRidgeGear(state, 'speed');
+    state = onInspectRidgeGear(state, 'torque');
+    state = onInspectRidgeGear(state, 'lubrication');
+    state = onStartRidgePump(state);
+
+    // Open water tank & all 3 sample valves
+    state = onOpenRidgeStation(state, 'water-tank');
+    state = onOpenRidgeStation(state, 'boiling-tube');
+    state = onRidgeToggleSampleValve(state, 'tube-1');
+    state = onRidgeToggleSampleValve(state, 'tube-2');
+    state = onRidgeToggleSampleValve(state, 'tube-3');
+
+    // Step until probe warms up & all 3 samples fill and stabilize near 90.0°C
+    for (let i = 0; i < 24; i++) {
+      state = stepRidgeSimulation(state, 0.5);
+    }
+    expect(isRidgeProbeStable(state)).toBe(true);
+    expect(state.probeDriftC).toBe(0);
+    expect(isRidgeTaskCompleted(state, 'ridge-warm-probe')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-fill-three-samples')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-stabilize-90c')).toBe(true);
+
+    // Now calibration is accepted (Task 34)
+    state = onAcceptRidgeCalibration(state);
+    expect(state.thermometer.calibrated).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-accept-calibration')).toBe(true);
+
+    // Tasks 39–41: Record 3 stable samples (~90.0°C)
+    state = onRidgeRecordSample(state, 'tube-1');
+    state = onRidgeRecordSample(state, 'tube-2');
+    state = onRidgeRecordSample(state, 'tube-3');
+    expect(isRidgeTaskCompleted(state, 'ridge-record-sample-1')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-record-sample-2')).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-record-sample-3')).toBe(true);
+
+    // Tasks 42–43: Calculate mean (~90.0°C), pressure (70.1 kPa), elevation (~3,001 m)
+    state = onRidgeCalculateMeanAndPressure(state);
+    expect(state.notebook.meanTempC).toBeCloseTo(90.0, 1);
+    expect(state.notebook.computedPressureKpa).toBeCloseTo(70.1, 1);
+    expect(isRidgeTaskCompleted(state, 'ridge-calc-mean-pressure')).toBe(true);
+
+    state = onRidgeEstimateElevation(state);
+    expect(state.notebook.estimatedElevationM).toBeGreaterThan(2995);
+    expect(state.notebook.estimatedElevationM).toBeLessThan(3008);
+    expect(isRidgeTaskCompleted(state, 'ridge-estimate-elevation')).toBe(true);
+
+    // Tasks 44–45: Compare both camps side by side & explain lower boiling point
+    state = onRidgeCompareCamps(state);
+    expect(isRidgeTaskCompleted(state, 'ridge-compare-camps')).toBe(true);
+
+    state = onRidgeExplainBoilingPoint(state, 'colder-air');
+    expect(isRidgeTaskCompleted(state, 'ridge-explain-boiling-point')).toBe(false);
+
+    state = onRidgeExplainBoilingPoint(state, 'lower-pressure');
+    expect(state.notebook.explanationCorrect).toBe(true);
+    expect(isRidgeTaskCompleted(state, 'ridge-explain-boiling-point')).toBe(true);
   });
 });

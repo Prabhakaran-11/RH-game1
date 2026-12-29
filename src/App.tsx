@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { GearBenchPanel } from './components/GearBenchPanel';
 import { HeatDial } from './components/HeatDial';
 import { RidgeGearBenchPanel } from './components/RidgeGearBenchPanel';
+import { RidgeSurveyPanel } from './components/RidgeSurveyPanel';
 import { SurveyNotebookPanel } from './components/SurveyNotebookPanel';
 import { ThermometerPanel } from './components/ThermometerPanel';
 import {
@@ -42,13 +43,17 @@ import {
 import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/hypsometry';
 import {
+  PROBE_WARMUP_REQUIRED_SECONDS,
   RIDGE_GUST_SCHEDULE,
+  RIDGE_INITIAL_WATER_TANK_ML,
   RidgeProgressState,
   createInitialRidgeProgress,
   getGustForecast,
   getRidgeCoolingRate,
   isEquipmentShielded,
+  isRidgeProbeStable,
   isRidgeTaskCompleted,
+  onAcceptRidgeCalibration,
   onCheckGustForecast,
   onConfirmRidgeShelter,
   onInspectRidgeGear,
@@ -56,11 +61,19 @@ import {
   onOpenRidgeStation,
   onReadWindDirection,
   onRestoreGustCheckpoint,
+  onRidgeAdjustCalibration,
+  onRidgeCalculateMeanAndPressure,
   onRidgeCollectCharcoal,
+  onRidgeCompareCamps,
+  onRidgeEstimateElevation,
+  onRidgeExplainBoilingPoint,
   onRidgeLoadAndLight,
   onRidgeLoadFuel,
   onRidgePumpBellows,
+  onRidgeRecordSample,
+  onRidgeSelectBath,
   onRidgeSetAirflow,
+  onRidgeToggleSampleValve,
   onStartGustChallenge,
   onStartRidgePump,
   onUpdateRidgeGear,
@@ -984,6 +997,178 @@ export function App() {
                     }
                     onStartPump={() =>
                       updateRidgeMilestone((prev) => onStartRidgePump(prev))
+                    }
+                  />
+                )}
+
+                {isRidgeCamp && activeStation.id === 'thermometer' && (
+                  <div className="mt-3 space-y-2">
+                    <div
+                      aria-label="Probe Stability Indicator"
+                      className={`text-xs rounded-sm px-3 py-2 border ${
+                        isRidgeProbeStable(ridgeProgress)
+                          ? 'bg-emerald-950/60 border-emerald-600/60 text-emerald-200'
+                          : 'bg-sky-950/60 border-sky-600/60 text-sky-200'
+                      }`}
+                    >
+                      <div className="flex justify-between font-semibold">
+                        <span>
+                          {isRidgeProbeStable(ridgeProgress)
+                            ? 'Probe Stable — Calibration Available'
+                            : `Cold Probe Drifting (${ridgeProgress.probeDriftC >= 0 ? '+' : ''}${ridgeProgress.probeDriftC.toFixed(2)}°C)`}
+                        </span>
+                        <span>
+                          Warm-up: {ridgeProgress.probeWarmupSeconds.toFixed(1)}s /{' '}
+                          {PROBE_WARMUP_REQUIRED_SECONDS}s
+                        </span>
+                      </div>
+                      {!isRidgeProbeStable(ridgeProgress) && (
+                        <p className="text-[11px] text-sky-300 mt-0.5">
+                          Calibration unlocks once the cold probe finishes warming up and drift reaches 0.00°C.
+                        </p>
+                      )}
+                    </div>
+                    <ThermometerPanel
+                      state={{
+                        ...ridgeProgress.thermometer,
+                        rawReadingC:
+                          ridgeProgress.thermometer.rawReadingC +
+                          ridgeProgress.probeDriftC,
+                      }}
+                      principleRead={true}
+                      onReadPrinciple={() => {}}
+                      onSelectBath={(bath) =>
+                        updateRidgeMilestone((prev) => onRidgeSelectBath(prev, bath))
+                      }
+                      onAdjustZero={(z) =>
+                        updateRidgeMilestone((prev) =>
+                          onRidgeAdjustCalibration(prev, { zeroOffset: z })
+                        )
+                      }
+                      onAdjustScale={(s) =>
+                        updateRidgeMilestone((prev) =>
+                          onRidgeAdjustCalibration(prev, { scaleFactor: s })
+                        )
+                      }
+                      onAccept={() =>
+                        updateRidgeMilestone((prev) => onAcceptRidgeCalibration(prev))
+                      }
+                    />
+                  </div>
+                )}
+
+                {isRidgeCamp && activeStation.id === 'water-tank' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-3 text-xs">
+                    <div className="flex justify-between text-sky-200">
+                      <span>
+                        Ridge Tank: {Math.round(ridgeProgress.waterTankMl)} /{' '}
+                        {RIDGE_INITIAL_WATER_TANK_ML} mL
+                      </span>
+                      <span>
+                        Pump: {ridgeProgress.ridgePumpRunning ? 'Running (16 RPM CW)' : 'Stopped'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {ridgeProgress.boilingTubes.map((tube) => (
+                        <button
+                          key={tube.id}
+                          type="button"
+                          onClick={() =>
+                            updateRidgeMilestone((prev) =>
+                              onRidgeToggleSampleValve(prev, tube.id)
+                            )
+                          }
+                          className={`px-2 py-2 rounded-sm font-semibold border cursor-pointer ${
+                            tube.valveOpen
+                              ? 'bg-sky-600 text-stone-950 border-sky-400'
+                              : 'bg-stone-800 text-stone-200 border-stone-700'
+                          }`}
+                        >
+                          {tube.label}: {tube.valveOpen ? 'Open' : 'Closed'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {isRidgeCamp && activeStation.id === 'boiling-tube' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-2 text-xs">
+                    <div className="flex justify-between text-[11px] text-stone-300">
+                      <span>Ridge Pressure: {ridgeProgress.pressureKpa.toFixed(1)} kPa</span>
+                      <span>Expected Boil: ~90.0°C</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {ridgeProgress.boilingTubes.map((tube) => {
+                        const pct = Math.round((tube.waterMl / TUBE_MAX_ML) * 100);
+                        const canRead = tube.waterMl > 0 && tube.isStabilized;
+                        return (
+                          <div
+                            key={tube.id}
+                            className="bg-stone-900 border border-stone-700 rounded-sm p-2 flex flex-col gap-1"
+                          >
+                            <div className="flex justify-between">
+                              <span className="font-semibold text-amber-100">{tube.label}</span>
+                              <span className="font-mono text-sky-300">
+                                {tube.tempC.toFixed(1)}°C
+                              </span>
+                            </div>
+                            <div className="w-full h-1.5 bg-stone-800 rounded-xs overflow-hidden">
+                              <div className="h-full bg-sky-500" style={{ width: `${pct}%` }} />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateRidgeMilestone((prev) =>
+                                  onRidgeToggleSampleValve(prev, tube.id)
+                                )
+                              }
+                              className="px-2 py-0.5 rounded-sm bg-stone-800 border border-stone-700 text-[10px] cursor-pointer"
+                            >
+                              {tube.valveOpen ? 'Close Valve' : 'Open Valve'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canRead}
+                              onClick={() =>
+                                updateRidgeMilestone((prev) =>
+                                  onRidgeRecordSample(prev, tube.id)
+                                )
+                              }
+                              className="px-2 py-1 rounded-sm bg-emerald-600 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 font-semibold text-[10px] cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              {tube.recordedReadingC !== null
+                                ? `${tube.recordedReadingC.toFixed(1)}°C`
+                                : canRead
+                                ? 'Record'
+                                : 'Stabilizing...'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {isRidgeCamp && activeStation.id === 'survey-desk' && (
+                  <RidgeSurveyPanel
+                    tubes={ridgeProgress.boilingTubes}
+                    notebook={ridgeProgress.notebook}
+                    foothillElevationM={campProgress.notebook.estimatedElevationM}
+                    onCalculateMeanPressure={() =>
+                      updateRidgeMilestone((prev) =>
+                        onRidgeCalculateMeanAndPressure(prev)
+                      )
+                    }
+                    onEstimateElevation={() =>
+                      updateRidgeMilestone((prev) => onRidgeEstimateElevation(prev))
+                    }
+                    onCompareCamps={() =>
+                      updateRidgeMilestone((prev) => onRidgeCompareCamps(prev))
+                    }
+                    onExplain={(choice) =>
+                      updateRidgeMilestone((prev) =>
+                        onRidgeExplainBoilingPoint(prev, choice)
+                      )
                     }
                   />
                 )}
