@@ -145,4 +145,24 @@ describe('App menu navigation and scenes', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Gear Bench Panel' })).not.toBeInTheDocument();
   });
+
+  it('shows the task card, field note, and initial bin and bag charcoal counts in camp', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Foothill Forge/i }));
+
+    const taskCard = screen.getByLabelText('Task Card');
+    expect(taskCard).toHaveTextContent(/1\. Visit the Survey Desk/i);
+    expect(taskCard).toHaveTextContent(/2\. Read the assignment/i);
+    expect(taskCard).toHaveTextContent(/3\. Inspect the Hearth/i);
+    expect(taskCard).toHaveTextContent(/4\. Find the Fuel Bin/i);
+    expect(taskCard).toHaveTextContent(/5\. Collect Charcoal/i);
+
+    expect(screen.getByLabelText('Field Note')).toBeInTheDocument();
+
+    const counts = screen.getByLabelText('Charcoal Counts');
+    expect(counts).toHaveTextContent(/Bin:\s*100/i);
+    expect(counts).toHaveTextContent(/Bag:\s*20/i);
+  });
 });

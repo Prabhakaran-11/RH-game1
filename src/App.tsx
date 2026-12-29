@@ -1,4 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  CampProgressState,
+  createInitialCampProgress,
+  onCollectCharcoal,
+  onOpenStation,
+  onReadAssignment,
+} from './game/campProgress';
 import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/hypsometry';
 import {
@@ -64,6 +71,9 @@ export function App() {
   const [screen, setScreen] = useState<Screen>('title');
   const [selectedCamp, setSelectedCamp] = useState<CampId>('foothill-forge');
   const [activeStation, setActiveStation] = useState<WorkshopStation | null>(null);
+  const [campProgress, setCampProgress] = useState<CampProgressState>(() =>
+    createInitialCampProgress()
+  );
   const [settings, setSettings] = useState<GameSettings>({
     soundEnabled: true,
     temperatureUnit: 'C',
@@ -73,12 +83,13 @@ export function App() {
   const activeStationRef = useRef<WorkshopStation | null>(null);
   activeStationRef.current = activeStation;
 
-  // Reset surveyor and close panels whenever entering the camp scene
+  // Reset surveyor, progress, and close panels whenever entering the camp scene
   useEffect(() => {
     if (screen === 'camp') {
       surveyorRef.current = createInitialSurveyor();
       inputRef.current = { left: false, right: false, jump: false };
       setActiveStation(null);
+      setCampProgress(createInitialCampProgress());
     }
   }, [screen]);
 
@@ -112,6 +123,7 @@ export function App() {
           e.preventDefault();
           inputRef.current = { left: false, right: false, jump: false };
           setActiveStation(nearby);
+          setCampProgress((prev) => onOpenStation(prev, nearby.id));
         }
       }
     };
@@ -323,24 +335,84 @@ export function App() {
         {screen === 'camp' && (
           <section
             aria-label="Camp Scene"
-            className="absolute inset-0 flex flex-col justify-between p-5 pointer-events-none"
+            className="absolute inset-0 flex flex-col justify-between p-4 sm:p-5 pointer-events-none"
           >
-            <header className="flex items-center justify-between">
-              <div className="bg-stone-950/75 border border-amber-800/50 px-4 py-2 rounded-sm">
-                <p className="text-[11px] uppercase tracking-widest text-amber-400/80">
-                  Active Camp
-                </p>
-                <h2 className="text-xl font-serif font-bold text-amber-100">
-                  {activeCamp.name}
-                </h2>
+            <header className="flex items-start justify-between gap-4">
+              <div className="flex flex-col gap-2 max-w-xs">
+                <div className="flex items-center gap-3 bg-stone-950/80 border border-amber-800/50 px-3.5 py-2 rounded-sm">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-widest text-amber-400/80">
+                      Active Camp
+                    </p>
+                    <h2 className="text-lg font-serif font-bold text-amber-100 leading-tight">
+                      {activeCamp.name}
+                    </h2>
+                  </div>
+                  <div
+                    aria-label="Charcoal Counts"
+                    className="ml-auto flex gap-2 text-xs font-medium"
+                  >
+                    <span className="px-2 py-0.5 rounded-sm bg-stone-900 border border-stone-700 text-amber-200">
+                      Bin: {campProgress.binCharcoal}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-sm bg-stone-900 border border-amber-700/60 text-amber-300">
+                      Bag: {campProgress.bagCharcoal}
+                    </span>
+                  </div>
+                </div>
+
+                <aside
+                  aria-label="Task Card"
+                  className="bg-stone-950/80 border border-amber-800/40 rounded-sm px-3 py-2 text-xs text-stone-200"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="uppercase tracking-wider text-[10px] font-semibold text-amber-400">
+                      Survey Tasks
+                    </span>
+                    <span className="text-[10px] text-stone-400">
+                      {campProgress.tasks.filter((t) => t.completed).length}/
+                      {campProgress.tasks.length}
+                    </span>
+                  </div>
+                  <ol className="space-y-0.5">
+                    {campProgress.tasks.map((task) => (
+                      <li
+                        key={task.id}
+                        className={`flex items-center gap-1.5 ${
+                          task.completed ? 'text-amber-300/80 line-through' : 'text-stone-200'
+                        }`}
+                      >
+                        <span aria-hidden="true">{task.completed ? '✓' : '○'}</span>
+                        <span>
+                          {task.number}. {task.label}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </aside>
               </div>
-              <button
-                type="button"
-                onClick={() => setScreen('map')}
-                className="pointer-events-auto px-4 py-2 rounded-sm bg-stone-900/90 hover:bg-stone-800 text-amber-100 border border-amber-700/50 font-medium transition cursor-pointer"
-              >
-                Back to Map
-              </button>
+
+              <div className="flex flex-col items-end gap-2 max-w-xs">
+                <button
+                  type="button"
+                  onClick={() => setScreen('map')}
+                  className="pointer-events-auto px-4 py-2 rounded-sm bg-stone-900/90 hover:bg-stone-800 text-amber-100 border border-amber-700/50 font-medium transition cursor-pointer"
+                >
+                  Back to Map
+                </button>
+
+                <aside
+                  aria-label="Field Note"
+                  className="bg-amber-50/95 text-stone-900 border border-amber-900/40 rounded-sm px-3 py-2 shadow-md"
+                >
+                  <p className="text-[10px] uppercase tracking-widest font-semibold text-amber-900/75">
+                    Field Note
+                  </p>
+                  <p className="mt-1 text-xs font-serif leading-snug">
+                    {campProgress.fieldNote}
+                  </p>
+                </aside>
+              </div>
             </header>
 
             {activeStation && (
@@ -364,6 +436,47 @@ export function App() {
                 <p className="mt-3 text-sm text-stone-300 leading-relaxed">
                   {STATION_DESCRIPTIONS[activeStation.id]}
                 </p>
+
+                {activeStation.id === 'survey-desk' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={
+                        campProgress.tasks.find((t) => t.id === 'read-assignment')
+                          ?.completed
+                      }
+                      onClick={() => setCampProgress((prev) => onReadAssignment(prev))}
+                      className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs transition cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {campProgress.tasks.find((t) => t.id === 'read-assignment')
+                        ?.completed
+                        ? 'Assignment Read'
+                        : 'Read Assignment'}
+                    </button>
+                  </div>
+                )}
+
+                {activeStation.id === 'charcoal-bin' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 flex items-center justify-between gap-3">
+                    <span className="text-xs text-amber-200">
+                      Bin: {campProgress.binCharcoal} · Bag: {campProgress.bagCharcoal}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={
+                        campProgress.tasks.find((t) => t.id === 'collect-charcoal')
+                          ?.completed
+                      }
+                      onClick={() => setCampProgress((prev) => onCollectCharcoal(prev))}
+                      className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs transition cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {campProgress.tasks.find((t) => t.id === 'collect-charcoal')
+                        ?.completed
+                        ? 'Charcoal Collected'
+                        : 'Collect Charcoal'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
