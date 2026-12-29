@@ -19,14 +19,15 @@ import {
   onReadAssignment,
   onRefillBagFromBin,
   onSetAirflow,
+  onUpdateGearFrame,
   onVentHeat,
   stepHearthSimulation,
 } from './campProgress';
 
 describe('campProgress', () => {
-  it('starts with 13 incomplete tasks, 100 bin charcoal, 20 bag charcoal, and empty 40-unit hopper', () => {
+  it('starts with 21 incomplete tasks, 100 bin charcoal, 20 bag charcoal, and empty 40-unit hopper', () => {
     const state = createInitialCampProgress();
-    expect(state.tasks).toHaveLength(13);
+    expect(state.tasks).toHaveLength(21);
     expect(state.tasks.every((t) => !t.completed)).toBe(true);
     expect(state.binCharcoal).toBe(INITIAL_BIN_CHARCOAL);
     expect(state.bagCharcoal).toBe(INITIAL_BAG_CHARCOAL);
@@ -37,7 +38,8 @@ describe('campProgress', () => {
   it('completes tasks 1 to 5 only on their specific actions and prevents duplicate charcoal rewards', () => {
     let state = createInitialCampProgress();
 
-    state = onOpenStation(state, 'gear-bench');
+    // Unrelated station does not complete any task
+    state = onOpenStation(state, 'water-tank');
     expect(state.tasks.filter((t) => t.completed)).toHaveLength(0);
 
     state = onOpenStation(state, 'survey-desk');
@@ -146,5 +148,28 @@ describe('campProgress', () => {
     expect(state.outOfFuel).toBe(false);
     expect(state.hearthLit).toBe(true);
     expect(state.hopperCharcoal).toBe(20);
+  });
+
+  it('completes tasks 14 to 21 at the Gear Bench when powering the water pump at 20 RPM CW', () => {
+    let state = createInitialCampProgress();
+    state = onOpenStation(state, 'gear-bench');
+    expect(isTaskCompleted(state, 'visit-gear-bench')).toBe(true);
+    expect(isTaskCompleted(state, 'inspect-gear-frame')).toBe(true);
+
+    state = onUpdateGearFrame(state, {
+      slot1: 12,
+      slot2: 24,
+      slot3Optional: null,
+      slot4Output: 36,
+      wireConnected: true,
+    });
+
+    expect(isTaskCompleted(state, 'fit-driver-12t')).toBe(true);
+    expect(isTaskCompleted(state, 'fit-middle-24t')).toBe(true);
+    expect(isTaskCompleted(state, 'clear-optional-slot')).toBe(true);
+    expect(isTaskCompleted(state, 'fit-output-36t')).toBe(true);
+    expect(isTaskCompleted(state, 'connect-pump-wire')).toBe(true);
+    expect(isTaskCompleted(state, 'power-water-pump')).toBe(true);
+    expect(state.waterPumpPowered).toBe(true);
   });
 });

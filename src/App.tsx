@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { GearBenchPanel } from './components/GearBenchPanel';
 import { HeatDial } from './components/HeatDial';
 import {
   AirflowLevel,
@@ -15,6 +16,7 @@ import {
   onReadAssignment,
   onRefillBagFromBin,
   onSetAirflow,
+  onUpdateGearFrame,
   onVentHeat,
   stepHearthSimulation,
 } from './game/campProgress';
@@ -572,6 +574,15 @@ export function App() {
                       refill at the Charcoal Bin, load the hopper, and relight.
                     </p>
                   </div>
+                )}
+
+                {activeStation.id === 'gear-bench' && (
+                  <GearBenchPanel
+                    config={campProgress.gearFrame}
+                    onChange={(patch) =>
+                      setCampProgress((prev) => onUpdateGearFrame(prev, patch))
+                    }
+                  />
                 )}
 
                 {activeStation.id === 'bellows' && (

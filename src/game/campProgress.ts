@@ -1,3 +1,8 @@
+import {
+  GearFrameConfig,
+  createInitialGearFrame,
+  evaluateGearTrain,
+} from './gearTrain';
 import { StationId } from './workshopRenderer';
 
 export type TaskId =
@@ -13,7 +18,15 @@ export type TaskId =
   | 'adjust-airflow'
   | 'enter-band'
   | 'hold-band-10s'
-  | 'confirm-steady';
+  | 'confirm-steady'
+  | 'visit-gear-bench'
+  | 'inspect-gear-frame'
+  | 'fit-driver-12t'
+  | 'fit-middle-24t'
+  | 'clear-optional-slot'
+  | 'fit-output-36t'
+  | 'connect-pump-wire'
+  | 'power-water-pump';
 
 export type AirflowLevel = 'low' | 'medium' | 'high';
 
@@ -35,6 +48,8 @@ export interface CampProgressState {
   steadyHoldSeconds: number; // 0..10
   overheated: boolean;
   outOfFuel: boolean;
+  gearFrame: GearFrameConfig;
+  waterPumpPowered: boolean;
   fieldNote: string;
 }
 
@@ -67,6 +82,14 @@ export function createInitialCampProgress(): CampProgressState {
       { id: 'enter-band', number: 11, label: 'Reach target heat band', completed: false },
       { id: 'hold-band-10s', number: 12, label: 'Hold needle in band (10s)', completed: false },
       { id: 'confirm-steady', number: 13, label: 'Confirm steady hearth', completed: false },
+      { id: 'visit-gear-bench', number: 14, label: 'Visit the Gear Bench', completed: false },
+      { id: 'inspect-gear-frame', number: 15, label: 'Inspect 4-slot gear frame', completed: false },
+      { id: 'fit-driver-12t', number: 16, label: 'Fit 12T driver gear', completed: false },
+      { id: 'fit-middle-24t', number: 17, label: 'Fit 24T middle gear', completed: false },
+      { id: 'clear-optional-slot', number: 18, label: 'Keep optional slot clear', completed: false },
+      { id: 'fit-output-36t', number: 19, label: 'Fit 36T output gear', completed: false },
+      { id: 'connect-pump-wire', number: 20, label: 'Connect pump drive wire', completed: false },
+      { id: 'power-water-pump', number: 21, label: 'Power water pump (20 RPM CW)', completed: false },
     ],
     binCharcoal: INITIAL_BIN_CHARCOAL,
     bagCharcoal: INITIAL_BAG_CHARCOAL,
@@ -77,6 +100,8 @@ export function createInitialCampProgress(): CampProgressState {
     steadyHoldSeconds: 0,
     overheated: false,
     outOfFuel: false,
+    gearFrame: createInitialGearFrame(),
+    waterPumpPowered: false,
     fieldNote:
       'Arrived at Foothill Forge. Visit the Survey Desk on the far right to review the commission.',
   };
@@ -132,6 +157,15 @@ export function onOpenStation(
       'visit-bellows',
       'Use the Bellows to pump oxygen and raise hearth heat, and adjust airflow to hold the target band.'
     );
+  }
+  if (stationId === 'gear-bench') {
+    let next = markTaskCompleted(
+      state,
+      'visit-gear-bench',
+      'At the Gear Bench. Fit gears and the drive wire into the 4-slot frame to power the water pump at 20 RPM CW.'
+    );
+    next = markTaskCompleted(next, 'inspect-gear-frame');
+    return next;
   }
   return state;
 }
@@ -282,8 +316,49 @@ export function onConfirmSteadyHearth(state: CampProgressState): CampProgressSta
   return markTaskCompleted(
     state,
     'confirm-steady',
-    'Steady hearth confirmed! The forge is stabilized and ready for boiling-point hypsometry.'
+    'Steady hearth confirmed! Visit the Gear Bench to power the water pump.'
   );
+}
+
+export function onUpdateGearFrame(
+  state: CampProgressState,
+  patch: Partial<GearFrameConfig>
+): CampProgressState {
+  const gearFrame: GearFrameConfig = { ...state.gearFrame, ...patch };
+  const result = evaluateGearTrain(gearFrame);
+
+  let next: CampProgressState = {
+    ...state,
+    gearFrame,
+    waterPumpPowered: result.isPowered,
+  };
+
+  if (gearFrame.slot1 === 12) {
+    next = markTaskCompleted(next, 'fit-driver-12t');
+  }
+  if (gearFrame.slot2 === 24) {
+    next = markTaskCompleted(next, 'fit-middle-24t');
+  }
+  if (gearFrame.slot3Optional === null && gearFrame.slot2 !== null && gearFrame.slot4Output !== null) {
+    next = markTaskCompleted(next, 'clear-optional-slot');
+  }
+  if (gearFrame.slot4Output === 36) {
+    next = markTaskCompleted(next, 'fit-output-36t');
+  }
+  if (gearFrame.wireConnected) {
+    next = markTaskCompleted(next, 'connect-pump-wire');
+  }
+  if (result.isPowered) {
+    next = markTaskCompleted(
+      next,
+      'power-water-pump',
+      'Water pump powered at 20 RPM in the original CW direction!'
+    );
+  } else if (result.failureReason) {
+    next = { ...next, fieldNote: result.failureReason };
+  }
+
+  return next;
 }
 
 /**
