@@ -1,8 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/hypsometry';
+import {
+  SurveyorInput,
+  SurveyorState,
+  createInitialSurveyor,
+  findNearestStation,
+  renderSurveyor,
+  updateSurveyor,
+} from './game/surveyor';
 import { renderWorkbenchScene } from './game/workbenchRenderer';
-import { renderWorkshopScene } from './game/workshopRenderer';
+import {
+  StationId,
+  WorkshopStation,
+  renderWorkshopScene,
+} from './game/workshopRenderer';
 
 export type Screen = 'title' | 'map' | 'camp' | 'how-to-play' | 'settings';
 export type CampId = 'foothill-forge' | 'high-ridge-hearth';
@@ -33,15 +45,94 @@ const CAMPS: Array<{
   },
 ];
 
+const STATION_DESCRIPTIONS: Record<StationId, string> = {
+  'charcoal-bin': 'Dry alpine hardwood charcoal ready to fuel the stone hearth.',
+  hearth: 'Sheltered stone forge providing steady heat for your hypsometer.',
+  bellows: 'Leather-and-brass bellows to stoke the hearth embers hotter.',
+  'gear-bench': 'Timber workbench for inspecting your brass fittings and field lantern.',
+  'water-tank': 'Riveted mountain cistern supplying pure meltwater for boiling.',
+  'boiling-tube': 'Brass-collared hypsometer boiler tube for observing the boiling point.',
+  thermometer: 'Graduated mercury thermometer for reading precise boiling temperatures.',
+  'survey-desk': 'Cartographer desk for logging your temperature reading and elevation.',
+};
+
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const surveyorRef = useRef<SurveyorState>(createInitialSurveyor());
+  const inputRef = useRef<SurveyorInput>({ left: false, right: false, jump: false });
+
   const [screen, setScreen] = useState<Screen>('title');
   const [selectedCamp, setSelectedCamp] = useState<CampId>('foothill-forge');
+  const [activeStation, setActiveStation] = useState<WorkshopStation | null>(null);
   const [settings, setSettings] = useState<GameSettings>({
     soundEnabled: true,
     temperatureUnit: 'C',
     reducedFlicker: false,
   });
+
+  const activeStationRef = useRef<WorkshopStation | null>(null);
+  activeStationRef.current = activeStation;
+
+  // Reset surveyor and close panels whenever entering the camp scene
+  useEffect(() => {
+    if (screen === 'camp') {
+      surveyorRef.current = createInitialSurveyor();
+      inputRef.current = { left: false, right: false, jump: false };
+      setActiveStation(null);
+    }
+  }, [screen]);
+
+  // Keyboard controls for walking, jumping, interacting, and closing panels
+  useEffect(() => {
+    if (screen !== 'camp') return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activeStationRef.current) {
+          e.preventDefault();
+          setActiveStation(null);
+        }
+        return;
+      }
+
+      if (activeStationRef.current) {
+        return;
+      }
+
+      if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+        inputRef.current.left = true;
+      } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+        inputRef.current.right = true;
+      } else if (e.key === ' ' || e.code === 'Space') {
+        e.preventDefault();
+        inputRef.current.jump = true;
+      } else if (e.key === 'e' || e.key === 'E') {
+        const nearby = findNearestStation(surveyorRef.current.x);
+        if (nearby) {
+          e.preventDefault();
+          inputRef.current = { left: false, right: false, jump: false };
+          setActiveStation(nearby);
+        }
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+        inputRef.current.left = false;
+      } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+        inputRef.current.right = false;
+      } else if (e.key === ' ' || e.code === 'Space') {
+        inputRef.current.jump = false;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [screen]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -53,14 +144,22 @@ export function App() {
     let animationFrameId = 0;
     let lastTime = performance.now();
 
+    const drawCamp = (t: number, dt: number) => {
+      const panelOpen = activeStationRef.current !== null;
+      updateEmbers(embers, dt);
+      updateSurveyor(surveyorRef.current, inputRef.current, dt, panelOpen);
+      renderWorkshopScene(ctx, t, embers);
+      const nearby = panelOpen ? null : findNearestStation(surveyorRef.current.x);
+      renderSurveyor(ctx, surveyorRef.current, nearby);
+    };
+
     const drawFrame = (now: number) => {
       const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
       const t = settings.reducedFlicker ? 0 : now / 1000;
 
       if (screen === 'camp') {
-        updateEmbers(embers, dt);
-        renderWorkshopScene(ctx, t, embers);
+        drawCamp(t, dt);
       } else {
         renderWorkbenchScene(ctx, t);
       }
@@ -69,7 +168,7 @@ export function App() {
     };
 
     if (screen === 'camp') {
-      renderWorkshopScene(ctx, 0, embers);
+      drawCamp(0, 0);
     } else {
       renderWorkbenchScene(ctx, 0);
     }
@@ -98,7 +197,6 @@ export function App() {
             aria-label="Title Screen"
             className="absolute inset-0 flex flex-col justify-between p-6 sm:p-10 pointer-events-none"
           >
-            {/* Title positioned above the brass instrument on the workbench */}
             <header className="text-center pt-1">
               <p className="text-xs uppercase tracking-[0.35em] text-amber-400/80 font-medium">
                 Royal Alpine Survey
@@ -108,7 +206,6 @@ export function App() {
               </h1>
             </header>
 
-            {/* Letter on the left, menu actions on the right */}
             <div className="flex items-end justify-between gap-4 pb-2">
               <article
                 aria-label="Surveyor Dispatch Letter"
@@ -246,8 +343,32 @@ export function App() {
               </button>
             </header>
 
+            {activeStation && (
+              <div
+                role="dialog"
+                aria-label={`${activeStation.label} Panel`}
+                className="pointer-events-auto self-center my-auto w-full max-w-md bg-stone-950/95 border border-amber-600/60 rounded-sm p-6 shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-4">
+                  <h3 className="text-xl font-serif font-bold text-amber-100">
+                    {activeStation.label}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setActiveStation(null)}
+                    className="px-3 py-1 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/40 text-xs font-medium cursor-pointer"
+                  >
+                    Close (Esc)
+                  </button>
+                </div>
+                <p className="mt-3 text-sm text-stone-300 leading-relaxed">
+                  {STATION_DESCRIPTIONS[activeStation.id]}
+                </p>
+              </div>
+            )}
+
             <footer className="self-center bg-stone-950/70 border border-amber-900/40 px-4 py-1.5 rounded-sm text-xs text-amber-200/90">
-              Hearth lit — ready for boiling-point elevation survey ({settings.temperatureUnit === 'C' ? '°C' : '°F'}).
+              A/D or Arrows: Walk · Space: Jump · E: Use Station · Esc: Close Panel ({settings.temperatureUnit === 'C' ? '°C' : '°F'})
             </footer>
           </section>
         )}
@@ -278,8 +399,8 @@ export function App() {
               </p>
               <ol className="list-decimal list-inside space-y-2 text-stone-300">
                 <li>Choose an available mountain camp from the Survey Map.</li>
-                <li>Tend the glowing hearth to bring your hypsometer boiler to a steady boil.</li>
-                <li>Read the exact boiling temperature and record the camp&apos;s elevation.</li>
+                <li>Walk with A/D or Arrow keys, jump with Space, and press E to use the nearest station.</li>
+                <li>Tend the hearth, boil water, read the thermometer, and record the camp&apos;s elevation.</li>
               </ol>
             </div>
 

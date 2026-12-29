@@ -20,6 +20,7 @@ function createMockContext2D(): CanvasRenderingContext2D {
     restore: vi.fn(),
     translate: vi.fn(),
     rotate: vi.fn(),
+    scale: vi.fn(),
     fillText: vi.fn(),
     fillStyle: '',
     font: '',
@@ -106,7 +107,7 @@ describe('App menu navigation and scenes', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'How to Play' }));
     expect(screen.getByLabelText('How to Play')).toBeInTheDocument();
-    expect(screen.getByText(/boiling temperature/i)).toBeInTheDocument();
+    expect(screen.getByText(/read the thermometer/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
@@ -128,5 +129,20 @@ describe('App menu navigation and scenes', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
+  });
+
+  it('opens the nearest station panel with E and closes it with Escape in the camp scene', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Foothill Forge/i }));
+
+    // Surveyor starts in range of Gear Bench; pressing E opens its panel
+    fireEvent.keyDown(window, { key: 'e' });
+    expect(screen.getByRole('dialog', { name: 'Gear Bench Panel' })).toBeInTheDocument();
+
+    // Pressing Escape closes the station panel
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Gear Bench Panel' })).not.toBeInTheDocument();
   });
 });
