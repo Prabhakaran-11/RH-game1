@@ -7,6 +7,7 @@ import {
 
 interface GearBenchPanelProps {
   config: GearFrameConfig;
+  reducedMotion?: boolean;
   onChange: (patch: Partial<GearFrameConfig>) => void;
 }
 
@@ -16,15 +17,17 @@ function GearSvg({
   direction,
   cx,
   cy,
+  reducedMotion,
 }: {
   teeth: GearTeeth;
   rpm: number;
   direction: 'CW' | 'CCW';
   cx: number;
   cy: number;
+  reducedMotion: boolean;
 }) {
   const radius = teeth === 12 ? 16 : teeth === 18 ? 20 : teeth === 24 ? 24 : 29;
-  const duration = rpm > 0 ? Math.max(0.6, 60 / rpm) : 0;
+  const duration = !reducedMotion && rpm > 0 ? Math.max(0.6, 60 / rpm) : 0;
   const toothAngles = Array.from({ length: Math.min(teeth, 12) }, (_, i) => (i * 360) / Math.min(teeth, 12));
 
   return (
@@ -69,7 +72,11 @@ function GearSvg({
   );
 }
 
-export function GearBenchPanel({ config, onChange }: GearBenchPanelProps) {
+export function GearBenchPanel({
+  config,
+  reducedMotion = false,
+  onChange,
+}: GearBenchPanelProps) {
   const result = evaluateGearTrain(config);
   const slotPositions = [58, 146, 234, 322];
 
@@ -133,6 +140,7 @@ export function GearBenchPanel({ config, onChange }: GearBenchPanelProps) {
                 direction={evaluated.direction}
                 cx={cx}
                 cy={46}
+                reducedMotion={reducedMotion}
               />
             ) : (
               <g key={idx} transform={`translate(${cx}, 46)`}>
@@ -191,14 +199,14 @@ export function GearBenchPanel({ config, onChange }: GearBenchPanelProps) {
           role="status"
           className="text-xs text-emerald-300 bg-emerald-950/60 border border-emerald-700/60 rounded-sm px-3 py-2"
         >
-          Water pump powered! 20 RPM in the original CW direction.
+          ✓ READY: Water pump powered! 20 RPM in the original CW direction.
         </p>
       ) : (
         <p
           role="alert"
           className="text-xs text-amber-200 bg-amber-950/60 border border-amber-700/60 rounded-sm px-3 py-2"
         >
-          {result.failureReason}
+          ⚠ CHECK FAILED: {result.failureReason}
         </p>
       )}
     </div>

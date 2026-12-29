@@ -152,28 +152,28 @@ export function HeatDial({
           }`}
         >
           {windStatus.shielded
-            ? `Shielded (${windStatus.windDirection.toUpperCase()} blocked): -${windStatus.coolingRateCPerSec}°C/s cooling (heat retained)`
-            : `Exposed (${windStatus.windDirection.toUpperCase()} wind): -${windStatus.coolingRateCPerSec}°C/s fast cooling`}
+            ? `✓ SHIELDED (${windStatus.windDirection.toUpperCase()} blocked): -${windStatus.coolingRateCPerSec}°C/s cooling (heat retained)`
+            : `⚠ EXPOSED (${windStatus.windDirection.toUpperCase()} wind): -${windStatus.coolingRateCPerSec}°C/s fast cooling`}
         </p>
       )}
 
       {overheated && (
         <p
           role="alert"
-          className="mt-1.5 text-[11px] text-red-300 bg-red-950/70 border border-red-700/60 rounded-sm px-2 py-1"
+          className="mt-1.5 text-[11px] text-red-200 bg-red-950/70 border border-red-700/60 rounded-sm px-2 py-1"
         >
-          Overheating! Stop pumping, set Airflow to Low or Vent Heat to return to
-          the green band.
+          ⚠ WARNING [OVERHEAT]: Overheating! Stop pumping, set Airflow to Low or
+          Vent Heat to return to the target band (240–320°C).
         </p>
       )}
 
       {outOfFuel && (
         <p
           role="alert"
-          className="mt-1.5 text-[11px] text-amber-200 bg-amber-950/70 border border-amber-700/60 rounded-sm px-2 py-1"
+          className="mt-1.5 text-[11px] text-amber-100 bg-amber-950/70 border border-amber-700/60 rounded-sm px-2 py-1"
         >
-          Out of fuel! Refill your bag at the Charcoal Bin, load the Hearth
-          hopper, and relight.
+          ⚠ WARNING [OUT OF FUEL]: Out of fuel! Refill your bag at the Charcoal
+          Bin, load the Hearth hopper, and relight.
         </p>
       )}
     </div>

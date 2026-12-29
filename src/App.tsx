@@ -99,6 +99,7 @@ import {
   loadGameState,
   saveGameState,
 } from './game/saveStorage';
+import { SoundEffectKind, playSoundEffect } from './game/soundEffects';
 import {
   StationTarget,
   SurveyorInput,
@@ -119,9 +120,10 @@ export type Screen = 'title' | 'map' | 'camp' | 'how-to-play' | 'settings';
 export type CampId = 'foothill-forge' | 'high-ridge-hearth';
 
 export interface GameSettings {
-  soundEnabled: boolean;
+  muted: boolean;
+  volume: number; // 0..1
   temperatureUnit: 'C' | 'F';
-  reducedFlicker: boolean;
+  reducedMotion: boolean;
 }
 
 const CAMPS: Array<{
@@ -198,10 +200,21 @@ export function App() {
     () => initialSave?.ridgeProgress ?? createInitialRidgeProgress()
   );
   const [settings, setSettings] = useState<GameSettings>({
-    soundEnabled: true,
+    muted: false,
+    volume: 0.7,
     temperatureUnit: 'C',
-    reducedFlicker: false,
+    reducedMotion: false,
   });
+
+  const settingsRef = useRef<GameSettings>(settings);
+  settingsRef.current = settings;
+
+  const triggerSfx = (kind: SoundEffectKind) => {
+    playSoundEffect(kind, {
+      muted: settingsRef.current.muted,
+      volume: settingsRef.current.volume,
+    });
+  };
 
   const activeStationRef = useRef<StationTarget | null>(null);
   activeStationRef.current = activeStation;
@@ -247,11 +260,19 @@ export function App() {
   };
 
   const updateRidgeMilestone = (
-    updater: (prev: RidgeProgressState) => RidgeProgressState
+    updater: (prev: RidgeProgressState) => RidgeProgressState,
+    sfx?: SoundEffectKind
   ) => {
     setRidgeProgress((prev) => {
       const next = updater(prev);
       ridgeProgressRef.current = next;
+      const prevDone = prev.tasks.filter((t) => t.completed).length;
+      const nextDone = next.tasks.filter((t) => t.completed).length;
+      if (sfx) {
+        triggerSfx(sfx);
+      } else if (nextDone > prevDone) {
+        triggerSfx('task-complete');
+      }
       persistProgress(
         campProgressRef.current,
         selectedCamp,
@@ -264,11 +285,19 @@ export function App() {
   };
 
   const updateCampMilestone = (
-    updater: (prev: CampProgressState) => CampProgressState
+    updater: (prev: CampProgressState) => CampProgressState,
+    sfx?: SoundEffectKind
   ) => {
     setCampProgress((prev) => {
       const next = updater(prev);
       campProgressRef.current = next;
+      const prevDone = prev.tasks.filter((t) => t.completed).length;
+      const nextDone = next.tasks.filter((t) => t.completed).length;
+      if (sfx) {
+        triggerSfx(sfx);
+      } else if (nextDone > prevDone) {
+        triggerSfx('task-complete');
+      }
       let nextUnlocked = highRidgeUnlocked;
       let nextStars = bestStars;
       if (next.highRidgeUnlocked && !highRidgeUnlocked) {
@@ -450,14 +479,15 @@ export function App() {
           t,
           embers,
           ridgeProgressRef.current.windDirection,
-          ridgeProgressRef.current.shieldPosition
+          ridgeProgressRef.current.shieldPosition,
+          settings.reducedMotion
         );
         const nearby = locked
           ? null
           : findNearestStation(surveyorRef.current.x, RIDGE_WORKSHOP_STATIONS);
         renderSurveyor(ctx, surveyorRef.current, nearby);
       } else {
-        renderWorkshopScene(ctx, t, embers);
+        renderWorkshopScene(ctx, t, embers, settings.reducedMotion);
         const nearby = locked ? null : findNearestStation(surveyorRef.current.x);
         renderSurveyor(ctx, surveyorRef.current, nearby);
       }
@@ -466,7 +496,7 @@ export function App() {
     const drawFrame = (now: number) => {
       const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
-      const t = settings.reducedFlicker ? 0 : now / 1000;
+      const t = settings.reducedMotion ? 0 : now / 1000;
 
       if (screen === 'camp') {
         drawCamp(t, dt);
@@ -487,7 +517,7 @@ export function App() {
     return () => {
       window.cancelAnimationFrame(animationFrameId);
     };
-  }, [screen, settings.reducedFlicker, isRidgeCamp]);
+  }, [screen, settings.reducedMotion, isRidgeCamp]);
 
   const activeCamp = CAMPS.find((c) => c.id === selectedCamp) ?? CAMPS[0];
 
@@ -1051,7 +1081,10 @@ export function App() {
                       <button
                         type="button"
                         onClick={() =>
-                          updateRidgeMilestone((prev) => onRidgeLoadAndLight(prev))
+                          updateRidgeMilestone(
+                            (prev) => onRidgeLoadAndLight(prev),
+                            'ignition'
+                          )
                         }
                         className="px-3 py-1.5 rounded-sm bg-orange-600 hover:bg-orange-500 text-stone-950 font-semibold cursor-pointer"
                       >
@@ -1304,7 +1337,10 @@ export function App() {
                       <button
                         type="button"
                         onClick={() =>
-                          updateRidgeMilestone((prev) => onRidgePumpBellows(prev))
+                          updateRidgeMilestone(
+                            (prev) => onRidgePumpBellows(prev),
+                            'pump'
+                          )
                         }
                         className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold cursor-pointer"
                       >
@@ -1402,7 +1438,9 @@ export function App() {
                       <button
                         type="button"
                         disabled={campProgress.hearthLit || campProgress.hopperCharcoal <= 0}
-                        onClick={() => updateCampMilestone((prev) => onLightHearth(prev))}
+                        onClick={() =>
+                          updateCampMilestone((prev) => onLightHearth(prev), 'ignition')
+                        }
                         className="px-3 py-1.5 rounded-sm bg-orange-600 hover:bg-orange-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs cursor-pointer disabled:cursor-not-allowed"
                       >
                         {campProgress.hearthLit ? 'Hearth Lit' : 'Light Hearth'}
@@ -1438,6 +1476,7 @@ export function App() {
                 {!isRidgeCamp && activeStation.id === 'gear-bench' && (
                   <GearBenchPanel
                     config={campProgress.gearFrame}
+                    reducedMotion={settings.reducedMotion}
                     onChange={(patch) =>
                       updateCampMilestone((prev) => onUpdateGearFrame(prev, patch))
                     }
@@ -1530,7 +1569,10 @@ export function App() {
                               type="button"
                               disabled={!canRead}
                               onClick={() =>
-                                updateCampMilestone((prev) => onRecordTubeReading(prev, tube.id))
+                                updateCampMilestone(
+                                  (prev) => onRecordTubeReading(prev, tube.id),
+                                  'stable-reading'
+                                )
                               }
                               className="px-2 py-1 rounded-sm text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 cursor-pointer disabled:cursor-not-allowed"
                             >
@@ -1576,7 +1618,9 @@ export function App() {
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => updateCampMilestone((prev) => onPumpBellows(prev))}
+                        onClick={() =>
+                          updateCampMilestone((prev) => onPumpBellows(prev), 'pump')
+                        }
                         className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold text-xs cursor-pointer"
                       >
                         Pump Bellows (+Heat)
@@ -1771,18 +1815,39 @@ export function App() {
             </header>
 
             <div className="max-w-md w-full mx-auto my-auto space-y-4">
+              <div className="flex items-center justify-between gap-4 p-4 rounded-sm bg-stone-900/90 border border-stone-700/70">
+                <label htmlFor="volume-slider" className="text-sm font-medium text-amber-100">
+                  Volume ({Math.round(settings.volume * 100)}%)
+                </label>
+                <input
+                  id="volume-slider"
+                  aria-label="Volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(settings.volume * 100)}
+                  onChange={(e) =>
+                    setSettings((s) => ({
+                      ...s,
+                      volume: Number(e.target.value) / 100,
+                    }))
+                  }
+                  className="w-36 accent-amber-500"
+                />
+              </div>
+
               <div className="flex items-center justify-between p-4 rounded-sm bg-stone-900/90 border border-stone-700/70">
                 <span className="text-sm font-medium text-amber-100">
-                  Sound Effects
+                  Mute Audio
                 </span>
                 <button
                   type="button"
                   onClick={() =>
-                    setSettings((s) => ({ ...s, soundEnabled: !s.soundEnabled }))
+                    setSettings((s) => ({ ...s, muted: !s.muted }))
                   }
                   className="px-3 py-1 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-200 border border-amber-700/40 text-xs font-semibold cursor-pointer"
                 >
-                  {settings.soundEnabled ? 'On' : 'Off'}
+                  {settings.muted ? 'Muted' : 'Unmuted'}
                 </button>
               </div>
 
@@ -1806,19 +1871,19 @@ export function App() {
 
               <div className="flex items-center justify-between p-4 rounded-sm bg-stone-900/90 border border-stone-700/70">
                 <span className="text-sm font-medium text-amber-100">
-                  Reduced Flicker
+                  Reduced Motion
                 </span>
                 <button
                   type="button"
                   onClick={() =>
                     setSettings((s) => ({
                       ...s,
-                      reducedFlicker: !s.reducedFlicker,
+                      reducedMotion: !s.reducedMotion,
                     }))
                   }
                   className="px-3 py-1 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-200 border border-amber-700/40 text-xs font-semibold cursor-pointer"
                 >
-                  {settings.reducedFlicker ? 'On' : 'Off'}
+                  {settings.reducedMotion ? 'On' : 'Off'}
                 </button>
               </div>
             </div>

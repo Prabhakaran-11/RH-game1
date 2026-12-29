@@ -46,12 +46,15 @@ export function renderRidgeWorkshopScene(
   timeSeconds: number,
   embers: EmberParticle[],
   windDirection: WindDirection,
-  shieldPosition: ShieldPosition
+  shieldPosition: ShieldPosition,
+  reducedMotion = false
 ): void {
-  const flicker =
-    0.92 +
-    0.05 * Math.sin(timeSeconds * 8.1) +
-    0.03 * Math.sin(timeSeconds * 15.2);
+  const effectiveTime = reducedMotion ? 0 : timeSeconds;
+  const flicker = reducedMotion
+    ? 1
+    : 0.92 +
+      0.05 * Math.sin(effectiveTime * 8.1) +
+      0.03 * Math.sin(effectiveTime * 15.2);
   const shielded = shieldPosition === windDirection;
 
   // 1. Icy alpine ridge twilight sky
@@ -106,15 +109,33 @@ export function renderRidgeWorkshopScene(
   ctx.fillStyle = '#e0f2fe';
   ctx.fillRect(0, 62, GAME_WIDTH, 8);
 
-  // Wind-blown snow streaks
+  // Framed ridge windows with snow blowing past the panes
   const windSign = windDirection === 'west' ? 1 : -1;
+  drawRidgeWindowWithSnow(ctx, 360, 170, effectiveTime, windSign, shielded, reducedMotion);
+  drawRidgeWindowWithSnow(ctx, 900, 170, effectiveTime, windSign, shielded, reducedMotion);
+
+  // Moving gear shadows behind the Ridge Gear Bench
+  ctx.save();
+  ctx.translate(560, FLOOR_Y - 130);
+  ctx.rotate(effectiveTime * 1.3);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 26, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 8; i++) {
+    ctx.rotate(Math.PI / 4);
+    ctx.fillRect(-3.5, -31, 7, 6);
+  }
+  ctx.restore();
+
+  // Wind-blown snow streaks across the open ridge
   ctx.fillStyle = 'rgba(224, 242, 254, 0.55)';
   for (let i = 0; i < 36; i++) {
     const sx =
-      (((i * 173 + timeSeconds * (shielded ? 75 : 155) * windSign) % GAME_WIDTH) +
+      (((i * 173 + effectiveTime * (shielded ? 75 : 155) * windSign) % GAME_WIDTH) +
         GAME_WIDTH) %
       GAME_WIDTH;
-    const sy = ((i * 97 + timeSeconds * 38) % (FLOOR_Y - 80)) + 72;
+    const sy = ((i * 97 + effectiveTime * 38) % (FLOOR_Y - 80)) + 72;
     ctx.fillRect(sx, sy, shielded ? 3 : 6, 2);
   }
 
@@ -149,13 +170,13 @@ export function renderRidgeWorkshopScene(
 
   // 4. Draw all 10 stations with distinct silhouettes
   drawRidgeCharcoalBin(ctx, 82, FLOOR_Y);
-  drawRidgeHearth(ctx, 200, FLOOR_Y, timeSeconds, flicker, embers);
+  drawRidgeHearth(ctx, 200, FLOOR_Y, effectiveTime, flicker, embers);
   drawRidgeBellows(ctx, 316, FLOOR_Y);
   drawMovableWindShield(ctx, 432, FLOOR_Y, shieldPosition, shielded);
   drawRidgeGearBench(ctx, 560, FLOOR_Y);
-  drawWindGauge(ctx, 682, FLOOR_Y, timeSeconds, windDirection);
+  drawWindGauge(ctx, 682, FLOOR_Y, effectiveTime, windDirection);
   drawRidgeWaterTank(ctx, 800, FLOOR_Y);
-  drawRidgeBoilingTube(ctx, 920, FLOOR_Y, timeSeconds);
+  drawRidgeBoilingTube(ctx, 920, FLOOR_Y, effectiveTime);
   drawRidgeThermometer(ctx, 1038, FLOOR_Y);
   drawRidgeSurveyDesk(ctx, 1170, FLOOR_Y);
 
@@ -372,5 +393,43 @@ function drawRidgeLabel(
 
   ctx.fillStyle = '#e0f2fe';
   ctx.fillText(label, x, y + 0.5);
+  ctx.restore();
+}
+
+function drawRidgeWindowWithSnow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  time: number,
+  windSign: number,
+  shielded: boolean,
+  reducedMotion: boolean
+): void {
+  const w = 136;
+  const h = 84;
+  ctx.save();
+  ctx.fillStyle = '#0c1b33';
+  ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
+
+  // Snow blowing past the window panes
+  ctx.fillStyle = 'rgba(224, 242, 254, 0.75)';
+  const speed = reducedMotion ? 0 : shielded ? 90 : 190;
+  for (let i = 0; i < 10; i++) {
+    const px =
+      cx -
+      w / 2 +
+      ((((i * 29 + time * speed * windSign) % w) + w) % w);
+    const py = cy - h / 2 + 10 + ((i * 17) % (h - 20));
+    ctx.fillRect(px, py, shielded ? 6 : 12, 2);
+  }
+
+  // Timber window frame & mullions
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(cx - w / 2 - 4, cy - h / 2 - 4, w + 8, 6);
+  ctx.fillRect(cx - w / 2 - 4, cy + h / 2 - 2, w + 8, 6);
+  ctx.fillRect(cx - w / 2 - 4, cy - h / 2, 6, h);
+  ctx.fillRect(cx + w / 2 - 2, cy - h / 2, 6, h);
+  ctx.fillRect(cx - 2, cy - h / 2, 4, h);
+  ctx.fillRect(cx - w / 2, cy - 2, w, 4);
   ctx.restore();
 }

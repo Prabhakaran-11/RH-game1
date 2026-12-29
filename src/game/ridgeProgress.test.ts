@@ -71,6 +71,7 @@ function createMockContext2D(): CanvasRenderingContext2D {
     save: vi.fn(),
     restore: vi.fn(),
     translate: vi.fn(),
+    rotate: vi.fn(),
     scale: vi.fn(),
     fillText: vi.fn(),
     fillStyle: '',

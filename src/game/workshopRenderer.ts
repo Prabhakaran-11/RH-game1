@@ -37,12 +37,15 @@ export const WORKSHOP_STATIONS: readonly WorkshopStation[] = [
 export function renderWorkshopScene(
   ctx: CanvasRenderingContext2D,
   timeSeconds: number,
-  embers: EmberParticle[]
+  embers: EmberParticle[],
+  reducedMotion = false
 ): void {
-  const flicker =
-    0.93 +
-    0.04 * Math.sin(timeSeconds * 7.1) +
-    0.03 * Math.sin(timeSeconds * 13.4 + 0.9);
+  const effectiveTime = reducedMotion ? 0 : timeSeconds;
+  const flicker = reducedMotion
+    ? 1
+    : 0.92 +
+      0.05 * Math.sin(effectiveTime * 7.1) +
+      0.03 * Math.sin(effectiveTime * 13.4 + 0.9);
 
   // 1. Stone workshop back wall
   const wallGrad = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
@@ -72,7 +75,11 @@ export function renderWorkshopScene(
   // Small arched alpine window in upper center-right showing night sky
   drawAlpineWindow(ctx, 615, 195);
 
-  // 2. Warm hearth glow illuminating the left/center workshop
+  // Moving gear shadows cast onto the stone back wall behind the Gear Bench
+  drawMovingGearShadow(ctx, 590, FLOOR_Y - 140, 28, effectiveTime * 1.4);
+  drawMovingGearShadow(ctx, 646, FLOOR_Y - 140, 22, -effectiveTime * 1.8);
+
+  // 2. Warm flickering firelight illuminating the left/center workshop
   const hearthGlow = ctx.createRadialGradient(
     260,
     FLOOR_Y - 60,
@@ -110,13 +117,27 @@ export function renderWorkshopScene(
 
   // 4. Draw all eight stations with distinct silhouettes
   drawCharcoalBin(ctx, 105, FLOOR_Y);
-  drawStoneHearth(ctx, 260, FLOOR_Y, timeSeconds, flicker, embers);
+  drawStoneHearth(ctx, 260, FLOOR_Y, effectiveTime, flicker, embers);
   drawBellows(ctx, 425, FLOOR_Y);
   drawGearBench(ctx, 615, FLOOR_Y);
   drawWaterTank(ctx, 800, FLOOR_Y);
-  drawBoilingTube(ctx, 930, FLOOR_Y, timeSeconds);
+  drawBoilingTube(ctx, 930, FLOOR_Y, effectiveTime);
   drawThermometer(ctx, 1050, FLOOR_Y);
   drawSurveyDesk(ctx, 1178, FLOOR_Y);
+
+  // Drifting sparks floating across the workshop from the hearth
+  if (!reducedMotion) {
+    for (let i = 0; i < Math.min(embers.length, 16); i++) {
+      const e = embers[i];
+      const progress = e.life / e.maxLife;
+      const sx = 260 + progress * 220 + Math.sin(effectiveTime * 3.5 + i) * 18;
+      const sy = FLOOR_Y - 70 - progress * 140;
+      ctx.fillStyle = `rgba(251, 191, 36, ${(0.75 * (1 - progress)).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   // 5. Short label plaque for every station
   for (const station of WORKSHOP_STATIONS) {
@@ -466,5 +487,26 @@ function drawStationLabel(
 
   ctx.fillStyle = '#fef3c7';
   ctx.fillText(label, x, y + 0.5);
+  ctx.restore();
+}
+
+function drawMovingGearShadow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  angleRad: number
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angleRad);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 8; i++) {
+    ctx.rotate(Math.PI / 4);
+    ctx.fillRect(-4, -radius - 6, 8, 7);
+  }
   ctx.restore();
 }

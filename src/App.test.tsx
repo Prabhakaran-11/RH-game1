@@ -117,19 +117,27 @@ describe('App menu navigation and scenes', () => {
     expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
   });
 
-  it('opens Settings, toggles options, and returns to the title screen with Back', () => {
+  it('opens Settings, toggles volume, mute, units, and reduced motion, and returns to the title screen with Back', () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByLabelText('Settings')).toBeInTheDocument();
 
+    const volumeSlider = screen.getByLabelText('Volume');
+    fireEvent.change(volumeSlider, { target: { value: '40' } });
+    expect(screen.getByText(/Volume \(40%\)/i)).toBeInTheDocument();
+
+    const muteBtn = screen.getByRole('button', { name: 'Unmuted' });
+    fireEvent.click(muteBtn);
+    expect(screen.getByRole('button', { name: 'Muted' })).toBeInTheDocument();
+
     const unitBtn = screen.getByRole('button', { name: 'Celsius (°C)' });
     fireEvent.click(unitBtn);
     expect(screen.getByRole('button', { name: 'Fahrenheit (°F)' })).toBeInTheDocument();
 
-    const soundBtn = screen.getByRole('button', { name: 'On' });
-    fireEvent.click(soundBtn);
-    expect(screen.getAllByRole('button', { name: 'Off' }).length).toBe(2);
+    const motionBtn = screen.getByRole('button', { name: 'Off' });
+    fireEvent.click(motionBtn);
+    expect(screen.getByRole('button', { name: 'On' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
