@@ -1,4 +1,10 @@
-import { WORKSHOP_STATIONS, WorkshopStation } from './workshopRenderer';
+import { WORKSHOP_STATIONS } from './workshopRenderer';
+
+export interface StationTarget {
+  id: string;
+  label: string;
+  x: number;
+}
 
 export interface SurveyorState {
   x: number;
@@ -76,11 +82,14 @@ export function updateSurveyor(
   }
 }
 
-export function findNearestStation(x: number): WorkshopStation | null {
-  let nearest: WorkshopStation | null = null;
+export function findNearestStation<T extends StationTarget>(
+  x: number,
+  stations: readonly T[] = WORKSHOP_STATIONS as unknown as readonly T[]
+): T | null {
+  let nearest: T | null = null;
   let bestDist = INTERACTION_RANGE;
 
-  for (const station of WORKSHOP_STATIONS) {
+  for (const station of stations) {
     const dist = Math.abs(x - station.x);
     if (dist <= bestDist) {
       bestDist = dist;
@@ -94,7 +103,7 @@ export function findNearestStation(x: number): WorkshopStation | null {
 export function renderSurveyor(
   ctx: CanvasRenderingContext2D,
   surveyor: SurveyorState,
-  nearbyStation: WorkshopStation | null
+  nearbyStation: StationTarget | null
 ): void {
   const { x, y, facing, onGround, walkPhase } = surveyor;
   const stride = onGround ? Math.sin(walkPhase) * 8 : 6;

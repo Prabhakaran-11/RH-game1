@@ -8,6 +8,12 @@ import {
   TARGET_BAND_MIN,
 } from '../game/campProgress';
 
+export interface HeatDialWindStatus {
+  shielded: boolean;
+  coolingRateCPerSec: number;
+  windDirection: 'west' | 'east';
+}
+
 interface HeatDialProps {
   hearthTemp: number;
   hopperCharcoal: number;
@@ -15,6 +21,7 @@ interface HeatDialProps {
   steadyHoldSeconds: number;
   overheated: boolean;
   outOfFuel: boolean;
+  windStatus?: HeatDialWindStatus;
 }
 
 function tempToAngle(temp: number): number {
@@ -51,6 +58,7 @@ export function HeatDial({
   steadyHoldSeconds,
   overheated,
   outOfFuel,
+  windStatus,
 }: HeatDialProps) {
   const needleAngle = tempToAngle(hearthTemp);
   const inBand =
@@ -133,6 +141,21 @@ export function HeatDial({
           </div>
         </div>
       </div>
+
+      {windStatus && (
+        <p
+          aria-label="Wind Shield Heat Status"
+          className={`mt-1.5 text-[11px] rounded-sm px-2 py-1 border ${
+            windStatus.shielded
+              ? 'text-emerald-200 bg-emerald-950/60 border-emerald-700/60'
+              : 'text-sky-200 bg-sky-950/60 border-sky-700/60'
+          }`}
+        >
+          {windStatus.shielded
+            ? `Shielded (${windStatus.windDirection.toUpperCase()} blocked): -${windStatus.coolingRateCPerSec}°C/s cooling (heat retained)`
+            : `Exposed (${windStatus.windDirection.toUpperCase()} wind): -${windStatus.coolingRateCPerSec}°C/s fast cooling`}
+        </p>
+      )}
 
       {overheated && (
         <p

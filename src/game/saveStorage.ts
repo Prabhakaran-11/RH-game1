@@ -1,4 +1,5 @@
 import { CampProgressState, createInitialCampProgress } from './campProgress';
+import { RidgeProgressState } from './ridgeProgress';
 
 export type SavedCampId = 'foothill-forge' | 'high-ridge-hearth';
 
@@ -9,6 +10,7 @@ export interface GameSaveData {
   highRidgeUnlocked: boolean;
   bestStars: Record<SavedCampId, 0 | 1 | 2 | 3>;
   campProgress: CampProgressState;
+  ridgeProgress?: RidgeProgressState;
 }
 
 export interface LoadSaveResult {

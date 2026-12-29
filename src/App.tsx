@@ -41,11 +41,33 @@ import {
 import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/hypsometry';
 import {
+  RidgeProgressState,
+  createInitialRidgeProgress,
+  getRidgeCoolingRate,
+  isEquipmentShielded,
+  isRidgeTaskCompleted,
+  onConfirmRidgeShelter,
+  onMoveWindShield,
+  onOpenRidgeStation,
+  onReadWindDirection,
+  onRidgeCollectCharcoal,
+  onRidgeLoadAndLight,
+  onRidgePumpBellows,
+  stepRidgeSimulation,
+} from './game/ridgeProgress';
+import {
+  RIDGE_WORKSHOP_STATIONS,
+  RidgeStationId,
+  ShieldPosition,
+  renderRidgeWorkshopScene,
+} from './game/ridgeWorkshopRenderer';
+import {
   LoadSaveResult,
   loadGameState,
   saveGameState,
 } from './game/saveStorage';
 import {
+  StationTarget,
   SurveyorInput,
   SurveyorState,
   createInitialSurveyor,
@@ -56,7 +78,7 @@ import {
 import { renderWorkbenchScene } from './game/workbenchRenderer';
 import {
   StationId,
-  WorkshopStation,
+  WORKSHOP_STATIONS,
   renderWorkshopScene,
 } from './game/workshopRenderer';
 
@@ -89,11 +111,13 @@ const CAMPS: Array<{
   },
 ];
 
-const STATION_DESCRIPTIONS: Record<StationId, string> = {
+const STATION_DESCRIPTIONS: Record<RidgeStationId, string> = {
   'charcoal-bin': 'Dry alpine hardwood charcoal ready to fuel the stone hearth.',
   hearth: 'Sheltered stone forge providing steady heat for your hypsometer.',
   bellows: 'Leather-and-brass bellows to stoke the hearth embers hotter.',
+  'wind-shield': 'Movable iron-and-timber wind shield to block freezing ridge gales.',
   'gear-bench': 'Timber workbench for inspecting your brass fittings and field lantern.',
+  'wind-gauge': 'Brass anemometer and wind vane measuring alpine ridge wind direction and speed.',
   'water-tank': 'Riveted mountain cistern supplying pure meltwater for boiling.',
   'boiling-tube': 'Brass-collared hypsometer boiler tube for observing the boiling point.',
   thermometer: 'Graduated mercury thermometer for reading precise boiling temperatures.',
@@ -125,11 +149,14 @@ export function App() {
   const [saveRecoveryNotice, setSaveRecoveryNotice] = useState<boolean>(
     initialLoadRef.current.recoveredFromCorruption
   );
-  const [activeStation, setActiveStation] = useState<WorkshopStation | null>(null);
+  const [activeStation, setActiveStation] = useState<StationTarget | null>(null);
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [confirmRestartOpen, setConfirmRestartOpen] = useState<boolean>(false);
   const [campProgress, setCampProgress] = useState<CampProgressState>(
     () => initialSave?.campProgress ?? createInitialCampProgress()
+  );
+  const [ridgeProgress, setRidgeProgress] = useState<RidgeProgressState>(
+    () => initialSave?.ridgeProgress ?? createInitialRidgeProgress()
   );
   const [settings, setSettings] = useState<GameSettings>({
     soundEnabled: true,
@@ -137,26 +164,43 @@ export function App() {
     reducedFlicker: false,
   });
 
-  const activeStationRef = useRef<WorkshopStation | null>(null);
+  const activeStationRef = useRef<StationTarget | null>(null);
   activeStationRef.current = activeStation;
   const isPausedRef = useRef<boolean>(false);
   isPausedRef.current = isPaused || confirmRestartOpen;
+  const ridgeProgressRef = useRef<RidgeProgressState>(ridgeProgress);
+  ridgeProgressRef.current = ridgeProgress;
+
+  const isRidgeCamp = selectedCamp === 'high-ridge-hearth';
 
   const persistProgress = (
     nextProgress: CampProgressState,
     camp: CampId = selectedCamp,
     unlocked: boolean = highRidgeUnlocked,
-    stars: Record<CampId, 0 | 1 | 2 | 3> = bestStars
+    stars: Record<CampId, 0 | 1 | 2 | 3> = bestStars,
+    nextRidge: RidgeProgressState = ridgeProgressRef.current
   ) => {
     const saved = saveGameState({
       selectedCamp: camp,
       highRidgeUnlocked: unlocked,
       bestStars: stars,
       campProgress: nextProgress,
+      ridgeProgress: nextRidge,
     });
     if (saved) {
       setHasSave(true);
     }
+  };
+
+  const updateRidgeMilestone = (
+    updater: (prev: RidgeProgressState) => RidgeProgressState
+  ) => {
+    setRidgeProgress((prev) => {
+      const next = updater(prev);
+      ridgeProgressRef.current = next;
+      persistProgress(campProgress, selectedCamp, highRidgeUnlocked, bestStars, next);
+      return next;
+    });
   };
 
   const updateCampMilestone = (
@@ -217,15 +261,28 @@ export function App() {
   useEffect(() => {
     if (screen !== 'camp' || isPaused || confirmRestartOpen) return;
     const id = window.setInterval(() => {
-      setCampProgress((prev) => {
-        const next = stepHearthSimulation(prev, 0.1);
-        const prevDone = prev.tasks.filter((t) => t.completed).length;
-        const nextDone = next.tasks.filter((t) => t.completed).length;
-        if (nextDone > prevDone) {
-          persistProgress(next);
-        }
-        return next;
-      });
+      if (selectedCamp === 'high-ridge-hearth') {
+        setRidgeProgress((prev) => {
+          const next = stepRidgeSimulation(prev, 0.1);
+          ridgeProgressRef.current = next;
+          const prevDone = prev.tasks.filter((t) => t.completed).length;
+          const nextDone = next.tasks.filter((t) => t.completed).length;
+          if (nextDone > prevDone) {
+            persistProgress(campProgress, selectedCamp, highRidgeUnlocked, bestStars, next);
+          }
+          return next;
+        });
+      } else {
+        setCampProgress((prev) => {
+          const next = stepHearthSimulation(prev, 0.1);
+          const prevDone = prev.tasks.filter((t) => t.completed).length;
+          const nextDone = next.tasks.filter((t) => t.completed).length;
+          if (nextDone > prevDone) {
+            persistProgress(next);
+          }
+          return next;
+        });
+      }
     }, 100);
     return () => window.clearInterval(id);
   }, [screen, isPaused, confirmRestartOpen, selectedCamp, highRidgeUnlocked, bestStars]);
@@ -260,12 +317,19 @@ export function App() {
         e.preventDefault();
         inputRef.current.jump = true;
       } else if (e.key === 'e' || e.key === 'E') {
-        const nearby = findNearestStation(surveyorRef.current.x);
+        const stations = isRidgeCamp ? RIDGE_WORKSHOP_STATIONS : WORKSHOP_STATIONS;
+        const nearby = findNearestStation(surveyorRef.current.x, stations);
         if (nearby) {
           e.preventDefault();
           inputRef.current = { left: false, right: false, jump: false };
           setActiveStation(nearby);
-          updateCampMilestone((prev) => onOpenStation(prev, nearby.id));
+          if (isRidgeCamp) {
+            updateRidgeMilestone((prev) =>
+              onOpenRidgeStation(prev, nearby.id as RidgeStationId)
+            );
+          } else {
+            updateCampMilestone((prev) => onOpenStation(prev, nearby.id as StationId));
+          }
         }
       }
     };
@@ -304,9 +368,23 @@ export function App() {
         updateEmbers(embers, dt);
       }
       updateSurveyor(surveyorRef.current, inputRef.current, dt, locked);
-      renderWorkshopScene(ctx, t, embers);
-      const nearby = locked ? null : findNearestStation(surveyorRef.current.x);
-      renderSurveyor(ctx, surveyorRef.current, nearby);
+      if (isRidgeCamp) {
+        renderRidgeWorkshopScene(
+          ctx,
+          t,
+          embers,
+          ridgeProgressRef.current.windDirection,
+          ridgeProgressRef.current.shieldPosition
+        );
+        const nearby = locked
+          ? null
+          : findNearestStation(surveyorRef.current.x, RIDGE_WORKSHOP_STATIONS);
+        renderSurveyor(ctx, surveyorRef.current, nearby);
+      } else {
+        renderWorkshopScene(ctx, t, embers);
+        const nearby = locked ? null : findNearestStation(surveyorRef.current.x);
+        renderSurveyor(ctx, surveyorRef.current, nearby);
+      }
     };
 
     const drawFrame = (now: number) => {
@@ -333,7 +411,7 @@ export function App() {
     return () => {
       window.cancelAnimationFrame(animationFrameId);
     };
-  }, [screen, settings.reducedFlicker]);
+  }, [screen, settings.reducedFlicker, isRidgeCamp]);
 
   const activeCamp = CAMPS.find((c) => c.id === selectedCamp) ?? CAMPS[0];
 
@@ -531,10 +609,10 @@ export function App() {
                     className="ml-auto flex gap-2 text-xs font-medium"
                   >
                     <span className="px-2 py-0.5 rounded-sm bg-stone-900 border border-stone-700 text-amber-200">
-                      Bin: {campProgress.binCharcoal}
+                      Bin: {isRidgeCamp ? ridgeProgress.binCharcoal : campProgress.binCharcoal}
                     </span>
                     <span className="px-2 py-0.5 rounded-sm bg-stone-900 border border-amber-700/60 text-amber-300">
-                      Bag: {campProgress.bagCharcoal}
+                      Bag: {isRidgeCamp ? ridgeProgress.bagCharcoal : campProgress.bagCharcoal}
                     </span>
                   </div>
                 </div>
@@ -545,15 +623,15 @@ export function App() {
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span className="uppercase tracking-wider text-[10px] font-semibold text-amber-400">
-                      Survey Tasks
+                      {isRidgeCamp ? 'Ridge Tasks' : 'Survey Tasks'}
                     </span>
                     <span className="text-[10px] text-stone-400">
-                      {campProgress.tasks.filter((t) => t.completed).length}/
-                      {campProgress.tasks.length}
+                      {(isRidgeCamp ? ridgeProgress.tasks : campProgress.tasks).filter((t) => t.completed).length}/
+                      {(isRidgeCamp ? ridgeProgress.tasks : campProgress.tasks).length}
                     </span>
                   </div>
                   <ol className="space-y-0.5">
-                    {campProgress.tasks.map((task) => (
+                    {(isRidgeCamp ? ridgeProgress.tasks : campProgress.tasks).map((task) => (
                       <li
                         key={task.id}
                         className={`flex items-center gap-1.5 ${
@@ -589,12 +667,27 @@ export function App() {
                 </div>
 
                 <HeatDial
-                  hearthTemp={campProgress.hearthTemp}
-                  hopperCharcoal={campProgress.hopperCharcoal}
-                  hearthLit={campProgress.hearthLit}
-                  steadyHoldSeconds={campProgress.steadyHoldSeconds}
-                  overheated={campProgress.overheated}
-                  outOfFuel={campProgress.outOfFuel}
+                  hearthTemp={isRidgeCamp ? ridgeProgress.hearthTemp : campProgress.hearthTemp}
+                  hopperCharcoal={
+                    isRidgeCamp ? ridgeProgress.hopperCharcoal : campProgress.hopperCharcoal
+                  }
+                  hearthLit={isRidgeCamp ? ridgeProgress.hearthLit : campProgress.hearthLit}
+                  steadyHoldSeconds={
+                    isRidgeCamp
+                      ? ridgeProgress.steadyHoldSeconds
+                      : campProgress.steadyHoldSeconds
+                  }
+                  overheated={isRidgeCamp ? ridgeProgress.overheated : campProgress.overheated}
+                  outOfFuel={isRidgeCamp ? ridgeProgress.outOfFuel : campProgress.outOfFuel}
+                  windStatus={
+                    isRidgeCamp
+                      ? {
+                          shielded: isEquipmentShielded(ridgeProgress),
+                          coolingRateCPerSec: getRidgeCoolingRate(ridgeProgress),
+                          windDirection: ridgeProgress.windDirection,
+                        }
+                      : undefined
+                  }
                 />
 
                 <aside
@@ -605,7 +698,7 @@ export function App() {
                     Field Note
                   </p>
                   <p className="mt-1 text-xs font-serif leading-snug">
-                    {campProgress.fieldNote}
+                    {isRidgeCamp ? ridgeProgress.fieldNote : campProgress.fieldNote}
                   </p>
                 </aside>
               </div>
@@ -630,10 +723,164 @@ export function App() {
                   </button>
                 </div>
                 <p className="mt-3 text-sm text-stone-300 leading-relaxed">
-                  {STATION_DESCRIPTIONS[activeStation.id]}
+                  {STATION_DESCRIPTIONS[activeStation.id as RidgeStationId]}
                 </p>
 
-                {activeStation.id === 'survey-desk' && (
+                {isRidgeCamp && activeStation.id === 'wind-gauge' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-3 text-xs">
+                    <div className="flex items-center justify-between bg-stone-900 border border-sky-800/60 rounded-sm p-3">
+                      <div>
+                        <p className="text-sky-300 font-semibold">
+                          Wind: {ridgeProgress.windSpeedKmh} km/h from{' '}
+                          {ridgeProgress.windDirection.toUpperCase()}
+                        </p>
+                        <p className="text-stone-400 mt-0.5">
+                          Equipment cooling rate: -{getRidgeCoolingRate(ridgeProgress)}°C/s (
+                          {isEquipmentShielded(ridgeProgress) ? 'Shielded' : 'Exposed'})
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={ridgeProgress.windRead}
+                        onClick={() =>
+                          updateRidgeMilestone((prev) => onReadWindDirection(prev))
+                        }
+                        className="px-3 py-1.5 rounded-sm bg-sky-500 hover:bg-sky-400 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {ridgeProgress.windRead ? 'Wind Recorded' : 'Read Wind Direction'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {isRidgeCamp && activeStation.id === 'wind-shield' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-stone-300">Shield Position:</span>
+                      <div className="flex gap-1.5">
+                        {(['stowed', 'west', 'east'] as ShieldPosition[]).map((pos) => (
+                          <button
+                            key={pos}
+                            type="button"
+                            onClick={() =>
+                              updateRidgeMilestone((prev) => onMoveWindShield(prev, pos))
+                            }
+                            className={`px-2.5 py-1 rounded-sm font-semibold capitalize border cursor-pointer ${
+                              ridgeProgress.shieldPosition === pos
+                                ? 'bg-teal-500 text-stone-950 border-teal-400'
+                                : 'bg-stone-800 text-stone-200 border-stone-700 hover:bg-stone-700'
+                            }`}
+                          >
+                            {pos}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p
+                      className={
+                        isEquipmentShielded(ridgeProgress)
+                          ? 'text-emerald-300'
+                          : 'text-amber-300'
+                      }
+                    >
+                      {isEquipmentShielded(ridgeProgress)
+                        ? `Shield blocks the ${ridgeProgress.windDirection.toUpperCase()} gale! Cooling reduced to -${getRidgeCoolingRate(ridgeProgress)}°C/s.`
+                        : `Equipment is exposed to the ${ridgeProgress.windDirection.toUpperCase()} wind (-${getRidgeCoolingRate(ridgeProgress)}°C/s cooling).`}
+                    </p>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={
+                          !isEquipmentShielded(ridgeProgress) ||
+                          !ridgeProgress.hearthLit ||
+                          isRidgeTaskCompleted(ridgeProgress, 'ridge-confirm-shelter')
+                        }
+                        onClick={() =>
+                          updateRidgeMilestone((prev) => onConfirmRidgeShelter(prev))
+                        }
+                        className="px-3 py-1.5 rounded-sm bg-emerald-600 hover:bg-emerald-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {isRidgeTaskCompleted(ridgeProgress, 'ridge-confirm-shelter')
+                          ? 'Workshop Sheltered'
+                          : 'Confirm Sheltered Workshop'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {isRidgeCamp && activeStation.id === 'charcoal-bin' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 flex items-center justify-between text-xs">
+                    <span className="text-amber-200">
+                      Ridge Bin: {ridgeProgress.binCharcoal} · Bag: {ridgeProgress.bagCharcoal}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={ridgeProgress.binCharcoal <= 0}
+                      onClick={() =>
+                        updateRidgeMilestone((prev) => onRidgeCollectCharcoal(prev, 20))
+                      }
+                      className="px-3 py-1.5 rounded-sm bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-stone-950 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Collect Ridge Charcoal (+20)
+                    </button>
+                  </div>
+                )}
+
+                {isRidgeCamp && activeStation.id === 'hearth' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-2 text-xs">
+                    <div className="flex justify-between text-amber-200">
+                      <span>
+                        Hopper: {Math.round(ridgeProgress.hopperCharcoal)}/{HOPPER_MAX_CHARCOAL} · Bag:{' '}
+                        {ridgeProgress.bagCharcoal}
+                      </span>
+                      <span>
+                        {ridgeProgress.hearthLit ? 'Lit' : 'Unlit'} ·{' '}
+                        {Math.round(ridgeProgress.hearthTemp)}°C
+                      </span>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRidgeMilestone((prev) => onRidgeLoadAndLight(prev))
+                        }
+                        className="px-3 py-1.5 rounded-sm bg-orange-600 hover:bg-orange-500 text-stone-950 font-semibold cursor-pointer"
+                      >
+                        Load &amp; Light Ridge Hearth
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          !isEquipmentShielded(ridgeProgress) ||
+                          !ridgeProgress.hearthLit ||
+                          isRidgeTaskCompleted(ridgeProgress, 'ridge-confirm-shelter')
+                        }
+                        onClick={() =>
+                          updateRidgeMilestone((prev) => onConfirmRidgeShelter(prev))
+                        }
+                        className="px-3 py-1.5 rounded-sm bg-emerald-600 hover:bg-emerald-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        Confirm Sheltered Workshop
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {isRidgeCamp && activeStation.id === 'bellows' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 flex justify-end text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateRidgeMilestone((prev) => onRidgePumpBellows(prev))
+                      }
+                      className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold cursor-pointer"
+                    >
+                      Pump Ridge Bellows
+                    </button>
+                  </div>
+                )}
+
+                {!isRidgeCamp && activeStation.id === 'survey-desk' && (
                   <SurveyNotebookPanel
                     tubes={campProgress.boilingTubes}
                     notebook={campProgress.notebook}
@@ -666,7 +913,7 @@ export function App() {
                   />
                 )}
 
-                {activeStation.id === 'charcoal-bin' && (
+                {!isRidgeCamp && activeStation.id === 'charcoal-bin' && (
                   <div className="mt-4 pt-3 border-t border-stone-800 flex items-center justify-between gap-3">
                     <span className="text-xs text-amber-200">
                       Bin: {campProgress.binCharcoal} · Bag: {campProgress.bagCharcoal}
@@ -694,7 +941,7 @@ export function App() {
                   </div>
                 )}
 
-                {activeStation.id === 'hearth' && (
+                {!isRidgeCamp && activeStation.id === 'hearth' && (
                   <div className="mt-4 pt-3 border-t border-stone-800 space-y-3">
                     <div className="flex items-center justify-between text-xs text-amber-200">
                       <span>
@@ -754,7 +1001,7 @@ export function App() {
                   </div>
                 )}
 
-                {activeStation.id === 'gear-bench' && (
+                {!isRidgeCamp && activeStation.id === 'gear-bench' && (
                   <GearBenchPanel
                     config={campProgress.gearFrame}
                     onChange={(patch) =>
@@ -763,7 +1010,7 @@ export function App() {
                   />
                 )}
 
-                {activeStation.id === 'water-tank' && (
+                {!isRidgeCamp && activeStation.id === 'water-tank' && (
                   <div className="mt-4 pt-3 border-t border-stone-800 space-y-3">
                     <div className="flex items-center justify-between text-xs text-sky-200">
                       <span>
@@ -800,7 +1047,7 @@ export function App() {
                   </div>
                 )}
 
-                {activeStation.id === 'boiling-tube' && (
+                {!isRidgeCamp && activeStation.id === 'boiling-tube' && (
                   <div className="mt-4 pt-3 border-t border-stone-800 space-y-3">
                     <div className="flex items-center justify-between text-[11px] text-stone-300">
                       <span>Pressure: {campProgress.pressureKpa.toFixed(2)} kPa</span>
@@ -868,7 +1115,7 @@ export function App() {
                   </div>
                 )}
 
-                {activeStation.id === 'thermometer' && (
+                {!isRidgeCamp && activeStation.id === 'thermometer' && (
                   <ThermometerPanel
                     state={campProgress.thermometer}
                     principleRead={isTaskCompleted(campProgress, 'read-hypsometer-note')}
@@ -890,7 +1137,7 @@ export function App() {
                   />
                 )}
 
-                {activeStation.id === 'bellows' && (
+                {!isRidgeCamp && activeStation.id === 'bellows' && (
                   <div className="mt-4 pt-3 border-t border-stone-800 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <button
@@ -960,14 +1207,27 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      const fresh = createInitialCampProgress();
-                      fresh.highRidgeUnlocked = highRidgeUnlocked;
-                      setCampProgress(fresh);
+                      if (isRidgeCamp) {
+                        const freshRidge = createInitialRidgeProgress();
+                        setRidgeProgress(freshRidge);
+                        ridgeProgressRef.current = freshRidge;
+                        persistProgress(
+                          campProgress,
+                          selectedCamp,
+                          highRidgeUnlocked,
+                          bestStars,
+                          freshRidge
+                        );
+                      } else {
+                        const fresh = createInitialCampProgress();
+                        fresh.highRidgeUnlocked = highRidgeUnlocked;
+                        setCampProgress(fresh);
+                        persistProgress(fresh, selectedCamp, highRidgeUnlocked, bestStars);
+                      }
                       surveyorRef.current = createInitialSurveyor();
                       setActiveStation(null);
                       setConfirmRestartOpen(false);
                       setIsPaused(false);
-                      persistProgress(fresh, selectedCamp, highRidgeUnlocked, bestStars);
                     }}
                     className="px-3 py-1.5 rounded-sm bg-red-600 hover:bg-red-500 text-stone-50 text-xs font-semibold cursor-pointer"
                   >

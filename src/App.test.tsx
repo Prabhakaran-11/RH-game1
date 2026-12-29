@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { SAVE_STORAGE_KEY } from './game/saveStorage';
+import { createInitialCampProgress } from './game/campProgress';
+import { SAVE_STORAGE_KEY, saveGameState } from './game/saveStorage';
 
 function createMockContext2D(): CanvasRenderingContext2D {
   const gradient = { addColorStop: vi.fn() } as unknown as CanvasGradient;
@@ -242,5 +243,28 @@ describe('App menu navigation and scenes', () => {
     expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(/Damaged save detected/i);
+  });
+
+  it('opens unlocked High Ridge Hearth with its own supplies, ridge tasks 1-10, and exposed cooling status on heat dial', () => {
+    saveGameState({
+      selectedCamp: 'foothill-forge',
+      highRidgeUnlocked: true,
+      bestStars: { 'foothill-forge': 3, 'high-ridge-hearth': 0 },
+      campProgress: createInitialCampProgress(),
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    const highRidgeBtn = screen.getByRole('button', { name: /^High Ridge Hearth/i });
+    expect(highRidgeBtn).toBeEnabled();
+    fireEvent.click(highRidgeBtn);
+
+    expect(screen.getByRole('heading', { name: 'High Ridge Hearth' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Charcoal Counts')).toHaveTextContent(/Bin:\s*80/i);
+    expect(screen.getByLabelText('Charcoal Counts')).toHaveTextContent(/Bag:\s*15/i);
+    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/0\/10/);
+    expect(screen.getByLabelText('Wind Shield Heat Status')).toHaveTextContent(
+      /Exposed.*-26°C\/s/i
+    );
   });
 });
