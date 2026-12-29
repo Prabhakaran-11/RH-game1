@@ -11,6 +11,9 @@ import {
   TARGET_BAND_MIN,
   createInitialCampProgress,
   isTaskCompleted,
+  onAcceptCalibration,
+  onAdjustScaleFactor,
+  onAdjustZeroOffset,
   onCollectCharcoal,
   onConfirmSteadyHearth,
   onLightHearth,
@@ -18,8 +21,10 @@ import {
   onOpenStation,
   onPumpBellows,
   onReadAssignment,
+  onReadHypsometerPrinciple,
   onRecordTubeReading,
   onRefillBagFromBin,
+  onSelectCalibrationBath,
   onSetAirflow,
   onToggleTubeValve,
   onUpdateGearFrame,
@@ -28,9 +33,9 @@ import {
 } from './campProgress';
 
 describe('campProgress', () => {
-  it('starts with 27 incomplete tasks, 100 bin charcoal, 20 bag charcoal, 40-unit hopper, and 3000 mL water tank', () => {
+  it('starts with 35 incomplete tasks, 100 bin charcoal, 20 bag charcoal, 40-unit hopper, and 3000 mL water tank', () => {
     const state = createInitialCampProgress();
-    expect(state.tasks).toHaveLength(27);
+    expect(state.tasks).toHaveLength(35);
     expect(state.tasks.every((t) => !t.completed)).toBe(true);
     expect(state.waterTankMl).toBe(INITIAL_WATER_TANK_ML);
     expect(state.boilingTubes).toHaveLength(3);
@@ -43,8 +48,8 @@ describe('campProgress', () => {
   it('completes tasks 1 to 5 only on their specific actions and prevents duplicate charcoal rewards', () => {
     let state = createInitialCampProgress();
 
-    // Unrelated station does not complete any task
-    state = onOpenStation(state, 'thermometer');
+    // Unrelated action does not complete any task
+    state = onAcceptCalibration(state);
     expect(state.tasks.filter((t) => t.completed)).toHaveLength(0);
 
     state = onOpenStation(state, 'survey-desk');
@@ -229,5 +234,39 @@ describe('campProgress', () => {
     state = onRecordTubeReading(state, 'tube-1');
     expect(state.boilingTubes[0].recordedReadingC).toBeCloseTo(97.8, 1);
     expect(isTaskCompleted(state, 'record-boil-reading')).toBe(true);
+  });
+
+  it('completes tasks 28 to 35 when calibrating zero and scale within ±0.3°C of both references', () => {
+    let state = createInitialCampProgress();
+
+    // Task 28 & 29
+    state = onOpenStation(state, 'thermometer');
+    expect(isTaskCompleted(state, 'visit-thermometer')).toBe(true);
+    state = onReadHypsometerPrinciple(state);
+    expect(isTaskCompleted(state, 'read-hypsometer-note')).toBe(true);
+
+    // Reject calibration while out of tolerance
+    state = onAcceptCalibration(state);
+    expect(state.thermometer.calibrated).toBe(false);
+    expect(isTaskCompleted(state, 'accept-calibration')).toBe(false);
+
+    // Tasks 30–34: Ice bath, zero offset, hot ref, scale factor
+    state = onSelectCalibrationBath(state, 'ice-bath');
+    expect(isTaskCompleted(state, 'test-ice-bath')).toBe(true);
+
+    state = onAdjustZeroOffset(state, 1.4);
+    expect(isTaskCompleted(state, 'adjust-zero')).toBe(true);
+
+    state = onSelectCalibrationBath(state, 'hot-ref');
+    expect(isTaskCompleted(state, 'test-hot-ref')).toBe(true);
+
+    state = onAdjustScaleFactor(state, 0.966);
+    expect(isTaskCompleted(state, 'adjust-scale')).toBe(true);
+    expect(isTaskCompleted(state, 'verify-calibration-tolerance')).toBe(true);
+
+    // Task 35: Accept calibration
+    state = onAcceptCalibration(state);
+    expect(state.thermometer.calibrated).toBe(true);
+    expect(isTaskCompleted(state, 'accept-calibration')).toBe(true);
   });
 });

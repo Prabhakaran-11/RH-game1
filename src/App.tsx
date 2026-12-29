@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { GearBenchPanel } from './components/GearBenchPanel';
 import { HeatDial } from './components/HeatDial';
+import { ThermometerPanel } from './components/ThermometerPanel';
 import {
   AirflowLevel,
   CampProgressState,
@@ -9,6 +10,9 @@ import {
   TUBE_MAX_ML,
   createInitialCampProgress,
   isTaskCompleted,
+  onAcceptCalibration,
+  onAdjustScaleFactor,
+  onAdjustZeroOffset,
   onCollectCharcoal,
   onConfirmSteadyHearth,
   onLightHearth,
@@ -16,8 +20,10 @@ import {
   onOpenStation,
   onPumpBellows,
   onReadAssignment,
+  onReadHypsometerPrinciple,
   onRecordTubeReading,
   onRefillBagFromBin,
+  onSelectCalibrationBath,
   onSetAirflow,
   onToggleTubeValve,
   onUpdateGearFrame,
@@ -692,6 +698,28 @@ export function App() {
                       })}
                     </div>
                   </div>
+                )}
+
+                {activeStation.id === 'thermometer' && (
+                  <ThermometerPanel
+                    state={campProgress.thermometer}
+                    principleRead={isTaskCompleted(campProgress, 'read-hypsometer-note')}
+                    onReadPrinciple={() =>
+                      setCampProgress((prev) => onReadHypsometerPrinciple(prev))
+                    }
+                    onSelectBath={(bath) =>
+                      setCampProgress((prev) => onSelectCalibrationBath(prev, bath))
+                    }
+                    onAdjustZero={(z) =>
+                      setCampProgress((prev) => onAdjustZeroOffset(prev, z))
+                    }
+                    onAdjustScale={(s) =>
+                      setCampProgress((prev) => onAdjustScaleFactor(prev, s))
+                    }
+                    onAccept={() =>
+                      setCampProgress((prev) => onAcceptCalibration(prev))
+                    }
+                  />
                 )}
 
                 {activeStation.id === 'bellows' && (

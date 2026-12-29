@@ -7,6 +7,13 @@ import {
   FOOTHILL_FORGE_PRESSURE_KPA,
   antoineBoilingPointC,
 } from './hypsometry';
+import {
+  CalibrationBath,
+  ThermometerCalibrationState,
+  createInitialThermometerState,
+  evaluateCalibration,
+  stepProbeDelay,
+} from './thermometerCalibration';
 import { StationId } from './workshopRenderer';
 
 export type TaskId =
@@ -36,7 +43,15 @@ export type TaskId =
   | 'fill-boiling-tube'
   | 'inspect-boiling-tubes'
   | 'stabilize-boiling'
-  | 'record-boil-reading';
+  | 'record-boil-reading'
+  | 'visit-thermometer'
+  | 'read-hypsometer-note'
+  | 'test-ice-bath'
+  | 'adjust-zero'
+  | 'test-hot-ref'
+  | 'adjust-scale'
+  | 'verify-calibration-tolerance'
+  | 'accept-calibration';
 
 export type TubeId = 'tube-1' | 'tube-2' | 'tube-3';
 
@@ -76,6 +91,7 @@ export interface CampProgressState {
   waterTankMl: number;
   pressureKpa: number;
   boilingTubes: BoilingTubeState[];
+  thermometer: ThermometerCalibrationState;
   fieldNote: string;
 }
 
@@ -126,6 +142,14 @@ export function createInitialCampProgress(): CampProgressState {
       { id: 'inspect-boiling-tubes', number: 25, label: 'Inspect the Boiling Tubes', completed: false },
       { id: 'stabilize-boiling', number: 26, label: 'Stabilize boiling in a tube', completed: false },
       { id: 'record-boil-reading', number: 27, label: 'Record boiling-point reading', completed: false },
+      { id: 'visit-thermometer', number: 28, label: 'Visit the Thermometer', completed: false },
+      { id: 'read-hypsometer-note', number: 29, label: 'Read hypsometer principle', completed: false },
+      { id: 'test-ice-bath', number: 30, label: 'Test probe in Ice Bath (0°C)', completed: false },
+      { id: 'adjust-zero', number: 31, label: 'Adjust Zero offset', completed: false },
+      { id: 'test-hot-ref', number: 32, label: 'Test probe in Hot Ref (100°C)', completed: false },
+      { id: 'adjust-scale', number: 33, label: 'Adjust Scale factor', completed: false },
+      { id: 'verify-calibration-tolerance', number: 34, label: 'Get both within ±0.3°C', completed: false },
+      { id: 'accept-calibration', number: 35, label: 'Accept calibration', completed: false },
     ],
     binCharcoal: INITIAL_BIN_CHARCOAL,
     bagCharcoal: INITIAL_BAG_CHARCOAL,
@@ -172,6 +196,7 @@ export function createInitialCampProgress(): CampProgressState {
         recordedReadingC: null,
       },
     ],
+    thermometer: createInitialThermometerState(),
     fieldNote:
       'Arrived at Foothill Forge. Visit the Survey Desk on the far right to review the commission.',
   };
@@ -249,6 +274,13 @@ export function onOpenStation(
       state,
       'inspect-boiling-tubes',
       'Three vented boiling tubes. Fill a tube with water, wait for boiling to stabilize, then record the temperature.'
+    );
+  }
+  if (stationId === 'thermometer') {
+    return markTaskCompleted(
+      state,
+      'visit-thermometer',
+      'At the Thermometer. Calibrate zero and scale using the Ice Bath (0.0°C) and Hot Reference (100.0°C).'
     );
   }
   return state;
@@ -501,6 +533,98 @@ export function onRecordTubeReading(
   return next;
 }
 
+export function onReadHypsometerPrinciple(state: CampProgressState): CampProgressState {
+  return markTaskCompleted(
+    state,
+    'read-hypsometer-note',
+    'A hypsometer uses the boiling temperature of water to estimate mountain elevation.'
+  );
+}
+
+export function onSelectCalibrationBath(
+  state: CampProgressState,
+  bath: CalibrationBath
+): CampProgressState {
+  let next: CampProgressState = {
+    ...state,
+    thermometer: {
+      ...state.thermometer,
+      activeBath: bath,
+    },
+  };
+  if (bath === 'ice-bath') {
+    next = markTaskCompleted(
+      next,
+      'test-ice-bath',
+      'Probe placed in Ice Bath (0.0°C). Wait for the thermal delay to settle, then adjust Zero offset.'
+    );
+  } else if (bath === 'hot-ref') {
+    next = markTaskCompleted(
+      next,
+      'test-hot-ref',
+      'Probe placed in Hot Reference (100.0°C). Adjust Scale factor until within ±0.3°C.'
+    );
+  }
+  return next;
+}
+
+export function onAdjustZeroOffset(
+  state: CampProgressState,
+  zeroOffset: number
+): CampProgressState {
+  const thermometer: ThermometerCalibrationState = {
+    ...state.thermometer,
+    zeroOffset: Number(zeroOffset.toFixed(2)),
+  };
+  let next: CampProgressState = { ...state, thermometer };
+  next = markTaskCompleted(next, 'adjust-zero');
+  if (evaluateCalibration(thermometer).withinTolerance) {
+    next = markTaskCompleted(next, 'verify-calibration-tolerance');
+  }
+  return next;
+}
+
+export function onAdjustScaleFactor(
+  state: CampProgressState,
+  scaleFactor: number
+): CampProgressState {
+  const thermometer: ThermometerCalibrationState = {
+    ...state.thermometer,
+    scaleFactor: Number(scaleFactor.toFixed(3)),
+  };
+  let next: CampProgressState = { ...state, thermometer };
+  next = markTaskCompleted(next, 'adjust-scale');
+  if (evaluateCalibration(thermometer).withinTolerance) {
+    next = markTaskCompleted(next, 'verify-calibration-tolerance');
+  }
+  return next;
+}
+
+export function onAcceptCalibration(state: CampProgressState): CampProgressState {
+  const check = evaluateCalibration(state.thermometer);
+  if (!check.withinTolerance) {
+    return {
+      ...state,
+      fieldNote:
+        'Calibration rejected: both Ice Bath (0.0°C) and Hot Reference (100.0°C) corrected readings must stay within ±0.3°C.',
+    };
+  }
+  let next: CampProgressState = {
+    ...state,
+    thermometer: {
+      ...state.thermometer,
+      calibrated: true,
+    },
+  };
+  next = markTaskCompleted(next, 'verify-calibration-tolerance');
+  next = markTaskCompleted(
+    next,
+    'accept-calibration',
+    'Thermometer calibrated! Both reference readings are within ±0.3°C.'
+  );
+  return next;
+}
+
 /**
  * Advances gradual fuel burn, hearth temperature, target-band 10s hold timer,
  * and overheat / out-of-fuel recovery states.
@@ -623,6 +747,7 @@ export function stepHearthSimulation(
     ...next,
     waterTankMl,
     boilingTubes: updatedTubes,
+    thermometer: stepProbeDelay(next.thermometer, dtSeconds),
   };
 
   if (filledAnyTube) {
