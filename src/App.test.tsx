@@ -20,7 +20,11 @@ function createMockContext2D(): CanvasRenderingContext2D {
     restore: vi.fn(),
     translate: vi.fn(),
     rotate: vi.fn(),
+    fillText: vi.fn(),
     fillStyle: '',
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
   } as unknown as CanvasRenderingContext2D;
 }
 

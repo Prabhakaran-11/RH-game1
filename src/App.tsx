@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  createInitialEmbers,
-  renderHearthScene,
-  updateEmbers,
-} from './game/hearthRenderer';
+import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/hypsometry';
 import { renderWorkbenchScene } from './game/workbenchRenderer';
+import { renderWorkshopScene } from './game/workshopRenderer';
 
 export type Screen = 'title' | 'map' | 'camp' | 'how-to-play' | 'settings';
 export type CampId = 'foothill-forge' | 'high-ridge-hearth';
@@ -63,7 +60,7 @@ export function App() {
 
       if (screen === 'camp') {
         updateEmbers(embers, dt);
-        renderHearthScene(ctx, t, embers);
+        renderWorkshopScene(ctx, t, embers);
       } else {
         renderWorkbenchScene(ctx, t);
       }
@@ -72,7 +69,7 @@ export function App() {
     };
 
     if (screen === 'camp') {
-      renderHearthScene(ctx, 0, embers);
+      renderWorkshopScene(ctx, 0, embers);
     } else {
       renderWorkbenchScene(ctx, 0);
     }
