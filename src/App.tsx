@@ -5,6 +5,8 @@ import {
   AirflowLevel,
   CampProgressState,
   HOPPER_MAX_CHARCOAL,
+  INITIAL_WATER_TANK_ML,
+  TUBE_MAX_ML,
   createInitialCampProgress,
   isTaskCompleted,
   onCollectCharcoal,
@@ -14,8 +16,10 @@ import {
   onOpenStation,
   onPumpBellows,
   onReadAssignment,
+  onRecordTubeReading,
   onRefillBagFromBin,
   onSetAirflow,
+  onToggleTubeValve,
   onUpdateGearFrame,
   onVentHeat,
   stepHearthSimulation,
@@ -583,6 +587,111 @@ export function App() {
                       setCampProgress((prev) => onUpdateGearFrame(prev, patch))
                     }
                   />
+                )}
+
+                {activeStation.id === 'water-tank' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-3">
+                    <div className="flex items-center justify-between text-xs text-sky-200">
+                      <span>
+                        Tank: {Math.round(campProgress.waterTankMl)} / {INITIAL_WATER_TANK_ML} mL
+                      </span>
+                      <span
+                        className={
+                          campProgress.waterPumpPowered
+                            ? 'text-emerald-300 font-semibold'
+                            : 'text-amber-300'
+                        }
+                      >
+                        Pump: {campProgress.waterPumpPowered ? 'Powered (20 RPM CW)' : 'Unpowered'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {campProgress.boilingTubes.map((tube) => (
+                        <button
+                          key={tube.id}
+                          type="button"
+                          onClick={() =>
+                            setCampProgress((prev) => onToggleTubeValve(prev, tube.id))
+                          }
+                          className={`px-2 py-2 rounded-sm text-xs font-semibold border cursor-pointer ${
+                            tube.valveOpen
+                              ? 'bg-sky-600 text-stone-950 border-sky-400'
+                              : 'bg-stone-800 text-stone-200 border-stone-700 hover:bg-stone-700'
+                          }`}
+                        >
+                          {tube.label}: {tube.valveOpen ? 'Valve Open' : 'Valve Closed'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {activeStation.id === 'boiling-tube' && (
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-3">
+                    <div className="flex items-center justify-between text-[11px] text-stone-300">
+                      <span>Pressure: {campProgress.pressureKpa.toFixed(2)} kPa</span>
+                      <span>
+                        Tank: {Math.round(campProgress.waterTankMl)} mL
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {campProgress.boilingTubes.map((tube) => {
+                        const pct = Math.round((tube.waterMl / TUBE_MAX_ML) * 100);
+                        const canRead = tube.waterMl > 0 && tube.isStabilized;
+                        return (
+                          <div
+                            key={tube.id}
+                            className="bg-stone-900/90 border border-stone-700/70 rounded-sm p-2 flex flex-col gap-1.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-amber-100">{tube.label}</span>
+                              <span className="font-mono text-amber-300">
+                                {tube.tempC.toFixed(1)}°C
+                              </span>
+                            </div>
+                            <div className="w-full h-2 bg-stone-800 rounded-xs overflow-hidden">
+                              <div
+                                className="h-full bg-sky-500"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="text-[10px] text-stone-300">
+                              Water: {Math.round(tube.waterMl)} / {TUBE_MAX_ML} mL
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCampProgress((prev) => onToggleTubeValve(prev, tube.id))
+                              }
+                              className={`px-2 py-1 rounded-sm text-[11px] font-medium border cursor-pointer ${
+                                tube.valveOpen
+                                  ? 'bg-sky-600 text-stone-950 border-sky-400'
+                                  : 'bg-stone-800 text-stone-200 border-stone-700'
+                              }`}
+                            >
+                              {tube.valveOpen ? 'Close Valve' : 'Open Valve'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canRead}
+                              onClick={() =>
+                                setCampProgress((prev) => onRecordTubeReading(prev, tube.id))
+                              }
+                              className="px-2 py-1 rounded-sm text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              {tube.recordedReadingC !== null
+                                ? `Read: ${tube.recordedReadingC.toFixed(1)}°C`
+                                : canRead
+                                ? 'Record Reading'
+                                : tube.waterMl <= 0
+                                ? 'Empty'
+                                : 'Stabilizing...'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
 
                 {activeStation.id === 'bellows' && (

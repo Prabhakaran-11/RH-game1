@@ -4,6 +4,7 @@ import {
   HOPPER_MAX_CHARCOAL,
   INITIAL_BAG_CHARCOAL,
   INITIAL_BIN_CHARCOAL,
+  INITIAL_WATER_TANK_ML,
   OVERHEAT_TEMP,
   STEADY_HOLD_TARGET_SECONDS,
   TARGET_BAND_MAX,
@@ -17,18 +18,22 @@ import {
   onOpenStation,
   onPumpBellows,
   onReadAssignment,
+  onRecordTubeReading,
   onRefillBagFromBin,
   onSetAirflow,
+  onToggleTubeValve,
   onUpdateGearFrame,
   onVentHeat,
   stepHearthSimulation,
 } from './campProgress';
 
 describe('campProgress', () => {
-  it('starts with 21 incomplete tasks, 100 bin charcoal, 20 bag charcoal, and empty 40-unit hopper', () => {
+  it('starts with 27 incomplete tasks, 100 bin charcoal, 20 bag charcoal, 40-unit hopper, and 3000 mL water tank', () => {
     const state = createInitialCampProgress();
-    expect(state.tasks).toHaveLength(21);
+    expect(state.tasks).toHaveLength(27);
     expect(state.tasks.every((t) => !t.completed)).toBe(true);
+    expect(state.waterTankMl).toBe(INITIAL_WATER_TANK_ML);
+    expect(state.boilingTubes).toHaveLength(3);
     expect(state.binCharcoal).toBe(INITIAL_BIN_CHARCOAL);
     expect(state.bagCharcoal).toBe(INITIAL_BAG_CHARCOAL);
     expect(state.hopperCharcoal).toBe(0);
@@ -39,7 +44,7 @@ describe('campProgress', () => {
     let state = createInitialCampProgress();
 
     // Unrelated station does not complete any task
-    state = onOpenStation(state, 'water-tank');
+    state = onOpenStation(state, 'thermometer');
     expect(state.tasks.filter((t) => t.completed)).toHaveLength(0);
 
     state = onOpenStation(state, 'survey-desk');
@@ -171,5 +176,58 @@ describe('campProgress', () => {
     expect(isTaskCompleted(state, 'connect-pump-wire')).toBe(true);
     expect(isTaskCompleted(state, 'power-water-pump')).toBe(true);
     expect(state.waterPumpPowered).toBe(true);
+  });
+
+  it('completes tasks 22 to 27: pumps from 3000 mL tank, boils near 97.8°C, and allows reading only when filled and stabilized', () => {
+    let state = createInitialCampProgress();
+
+    // Power the pump and light the hearth
+    state = onLoadHopper(state, 20);
+    state = onLightHearth(state);
+    state = onUpdateGearFrame(state, {
+      slot1: 12,
+      slot2: 24,
+      slot3Optional: null,
+      slot4Output: 36,
+      wireConnected: true,
+    });
+
+    // Cannot record reading while tube is empty
+    state = onRecordTubeReading(state, 'tube-1');
+    expect(state.boilingTubes[0].recordedReadingC).toBeNull();
+    expect(isTaskCompleted(state, 'record-boil-reading')).toBe(false);
+
+    // Task 22 & 23: Inspect water tank and open Tube 1 fill valve
+    state = onOpenStation(state, 'water-tank');
+    expect(isTaskCompleted(state, 'inspect-water-tank')).toBe(true);
+    state = onToggleTubeValve(state, 'tube-1');
+    expect(isTaskCompleted(state, 'open-fill-valve')).toBe(true);
+
+    // Pump water for 1 second -> draws 120 mL from 3000 mL tank
+    state = stepHearthSimulation(state, 1);
+    expect(state.waterTankMl).toBeLessThan(INITIAL_WATER_TANK_ML);
+    expect(state.boilingTubes[0].waterMl).toBeGreaterThanOrEqual(100);
+    expect(isTaskCompleted(state, 'fill-boiling-tube')).toBe(true);
+
+    // Still cannot record reading before boiling stabilizes
+    state = onRecordTubeReading(state, 'tube-1');
+    expect(state.boilingTubes[0].recordedReadingC).toBeNull();
+
+    // Task 25: Inspect boiling tubes
+    state = onOpenStation(state, 'boiling-tube');
+    expect(isTaskCompleted(state, 'inspect-boiling-tubes')).toBe(true);
+
+    // Step simulation until boiling stabilizes near 97.8°C
+    for (let i = 0; i < 20; i++) {
+      state = stepHearthSimulation(state, 0.5);
+    }
+    expect(state.boilingTubes[0].isStabilized).toBe(true);
+    expect(state.boilingTubes[0].tempC).toBeCloseTo(97.8, 1);
+    expect(isTaskCompleted(state, 'stabilize-boiling')).toBe(true);
+
+    // Task 27: Now recording reading succeeds
+    state = onRecordTubeReading(state, 'tube-1');
+    expect(state.boilingTubes[0].recordedReadingC).toBeCloseTo(97.8, 1);
+    expect(isTaskCompleted(state, 'record-boil-reading')).toBe(true);
   });
 });

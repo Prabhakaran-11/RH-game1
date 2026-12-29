@@ -3,6 +3,10 @@ import {
   createInitialGearFrame,
   evaluateGearTrain,
 } from './gearTrain';
+import {
+  FOOTHILL_FORGE_PRESSURE_KPA,
+  antoineBoilingPointC,
+} from './hypsometry';
 import { StationId } from './workshopRenderer';
 
 export type TaskId =
@@ -26,7 +30,26 @@ export type TaskId =
   | 'clear-optional-slot'
   | 'fit-output-36t'
   | 'connect-pump-wire'
-  | 'power-water-pump';
+  | 'power-water-pump'
+  | 'inspect-water-tank'
+  | 'open-fill-valve'
+  | 'fill-boiling-tube'
+  | 'inspect-boiling-tubes'
+  | 'stabilize-boiling'
+  | 'record-boil-reading';
+
+export type TubeId = 'tube-1' | 'tube-2' | 'tube-3';
+
+export interface BoilingTubeState {
+  id: TubeId;
+  label: string;
+  valveOpen: boolean;
+  waterMl: number;
+  tempC: number;
+  boilingStableSeconds: number;
+  isStabilized: boolean;
+  recordedReadingC: number | null;
+}
 
 export type AirflowLevel = 'low' | 'medium' | 'high';
 
@@ -50,6 +73,9 @@ export interface CampProgressState {
   outOfFuel: boolean;
   gearFrame: GearFrameConfig;
   waterPumpPowered: boolean;
+  waterTankMl: number;
+  pressureKpa: number;
+  boilingTubes: BoilingTubeState[];
   fieldNote: string;
 }
 
@@ -57,6 +83,10 @@ export const INITIAL_BIN_CHARCOAL = 100;
 export const INITIAL_BAG_CHARCOAL = 20;
 export const CHARCOAL_COLLECT_AMOUNT = 20;
 export const HOPPER_MAX_CHARCOAL = 40;
+export const INITIAL_WATER_TANK_ML = 3000;
+export const TUBE_MAX_ML = 500;
+export const PUMP_FLOW_ML_PER_SEC = 120;
+export const BOIL_STABILIZE_SECONDS = 3;
 
 export const AMBIENT_TEMP = 20;
 export const DIAL_MIN_TEMP = 0;
@@ -90,6 +120,12 @@ export function createInitialCampProgress(): CampProgressState {
       { id: 'fit-output-36t', number: 19, label: 'Fit 36T output gear', completed: false },
       { id: 'connect-pump-wire', number: 20, label: 'Connect pump drive wire', completed: false },
       { id: 'power-water-pump', number: 21, label: 'Power water pump (20 RPM CW)', completed: false },
+      { id: 'inspect-water-tank', number: 22, label: 'Inspect the Water Tank', completed: false },
+      { id: 'open-fill-valve', number: 23, label: 'Open a tube fill valve', completed: false },
+      { id: 'fill-boiling-tube', number: 24, label: 'Fill a vented boiling tube', completed: false },
+      { id: 'inspect-boiling-tubes', number: 25, label: 'Inspect the Boiling Tubes', completed: false },
+      { id: 'stabilize-boiling', number: 26, label: 'Stabilize boiling in a tube', completed: false },
+      { id: 'record-boil-reading', number: 27, label: 'Record boiling-point reading', completed: false },
     ],
     binCharcoal: INITIAL_BIN_CHARCOAL,
     bagCharcoal: INITIAL_BAG_CHARCOAL,
@@ -102,6 +138,40 @@ export function createInitialCampProgress(): CampProgressState {
     outOfFuel: false,
     gearFrame: createInitialGearFrame(),
     waterPumpPowered: false,
+    waterTankMl: INITIAL_WATER_TANK_ML,
+    pressureKpa: FOOTHILL_FORGE_PRESSURE_KPA,
+    boilingTubes: [
+      {
+        id: 'tube-1',
+        label: 'Tube 1',
+        valveOpen: false,
+        waterMl: 0,
+        tempC: AMBIENT_TEMP,
+        boilingStableSeconds: 0,
+        isStabilized: false,
+        recordedReadingC: null,
+      },
+      {
+        id: 'tube-2',
+        label: 'Tube 2',
+        valveOpen: false,
+        waterMl: 0,
+        tempC: AMBIENT_TEMP,
+        boilingStableSeconds: 0,
+        isStabilized: false,
+        recordedReadingC: null,
+      },
+      {
+        id: 'tube-3',
+        label: 'Tube 3',
+        valveOpen: false,
+        waterMl: 0,
+        tempC: AMBIENT_TEMP,
+        boilingStableSeconds: 0,
+        isStabilized: false,
+        recordedReadingC: null,
+      },
+    ],
     fieldNote:
       'Arrived at Foothill Forge. Visit the Survey Desk on the far right to review the commission.',
   };
@@ -166,6 +236,20 @@ export function onOpenStation(
     );
     next = markTaskCompleted(next, 'inspect-gear-frame');
     return next;
+  }
+  if (stationId === 'water-tank') {
+    return markTaskCompleted(
+      state,
+      'inspect-water-tank',
+      '3000 mL meltwater tank ready. Open a tube fill valve while the pump is powered to draw water.'
+    );
+  }
+  if (stationId === 'boiling-tube') {
+    return markTaskCompleted(
+      state,
+      'inspect-boiling-tubes',
+      'Three vented boiling tubes. Fill a tube with water, wait for boiling to stabilize, then record the temperature.'
+    );
   }
   return state;
 }
@@ -361,6 +445,62 @@ export function onUpdateGearFrame(
   return next;
 }
 
+export function onToggleTubeValve(
+  state: CampProgressState,
+  tubeId: TubeId
+): CampProgressState {
+  const boilingTubes = state.boilingTubes.map((t) =>
+    t.id === tubeId ? { ...t, valveOpen: !t.valveOpen } : t
+  );
+  const opened = boilingTubes.find((t) => t.id === tubeId)?.valveOpen ?? false;
+  let next: CampProgressState = { ...state, boilingTubes };
+  if (opened) {
+    next = markTaskCompleted(
+      next,
+      'open-fill-valve',
+      state.waterPumpPowered
+        ? 'Fill valve opened — powered pump is drawing water from the 3000 mL tank.'
+        : 'Fill valve opened, but the water pump is not powered yet (20 RPM CW at Gear Bench).'
+    );
+  }
+  return next;
+}
+
+export function onRecordTubeReading(
+  state: CampProgressState,
+  tubeId: TubeId
+): CampProgressState {
+  const tube = state.boilingTubes.find((t) => t.id === tubeId);
+  if (!tube) return state;
+
+  if (tube.waterMl <= 0) {
+    return {
+      ...state,
+      fieldNote: `Cannot record ${tube.label}: tube is empty. Fill it with water first.`,
+    };
+  }
+  if (!tube.isStabilized) {
+    return {
+      ...state,
+      fieldNote: `Cannot record ${tube.label}: boiling has not stabilized yet. Keep the hearth lit until stable.`,
+    };
+  }
+
+  const reading = Number(tube.tempC.toFixed(2));
+  let next: CampProgressState = {
+    ...state,
+    boilingTubes: state.boilingTubes.map((t) =>
+      t.id === tubeId ? { ...t, recordedReadingC: reading } : t
+    ),
+  };
+  next = markTaskCompleted(
+    next,
+    'record-boil-reading',
+    `Recorded ${reading.toFixed(1)}°C from ${tube.label} at ${state.pressureKpa.toFixed(2)} kPa.`
+  );
+  return next;
+}
+
 /**
  * Advances gradual fuel burn, hearth temperature, target-band 10s hold timer,
  * and overheat / out-of-fuel recovery states.
@@ -422,6 +562,78 @@ export function stepHearthSimulation(
         'Held steady heat for 10 seconds! Open the Hearth to confirm steady heat.'
       );
     }
+  }
+
+  // Pump water from the 3000 mL tank into vented tubes with open fill valves,
+  // and heat filled tubes toward the Antoine boiling point.
+  const boilingPointC = antoineBoilingPointC(next.pressureKpa);
+  let waterTankMl = next.waterTankMl;
+  let filledAnyTube = false;
+  let stabilizedAnyTube = false;
+
+  const updatedTubes = next.boilingTubes.map((tube) => {
+    let waterMl = tube.waterMl;
+    let tempC = tube.tempC;
+    let boilingStableSeconds = tube.boilingStableSeconds;
+    let isStabilized = tube.isStabilized;
+
+    if (next.waterPumpPowered && tube.valveOpen && waterTankMl > 0 && waterMl < TUBE_MAX_ML) {
+      const flow = Math.min(
+        PUMP_FLOW_ML_PER_SEC * dtSeconds,
+        TUBE_MAX_ML - waterMl,
+        waterTankMl
+      );
+      waterMl += flow;
+      waterTankMl -= flow;
+    }
+
+    if (waterMl >= 100) {
+      filledAnyTube = true;
+    }
+
+    if (waterMl > 0 && next.hearthLit && next.hearthTemp >= 120) {
+      const heatRate = next.hearthTemp >= TARGET_BAND_MIN ? 22 : 12;
+      tempC = Math.min(boilingPointC, tempC + heatRate * dtSeconds);
+      if (tempC >= boilingPointC - 0.15) {
+        boilingStableSeconds = Math.min(
+          BOIL_STABILIZE_SECONDS,
+          boilingStableSeconds + dtSeconds
+        );
+        if (boilingStableSeconds >= BOIL_STABILIZE_SECONDS) {
+          isStabilized = true;
+          stabilizedAnyTube = true;
+        }
+      }
+    } else {
+      tempC = Math.max(AMBIENT_TEMP, tempC - 10 * dtSeconds);
+      boilingStableSeconds = 0;
+      isStabilized = false;
+    }
+
+    return {
+      ...tube,
+      waterMl,
+      tempC,
+      boilingStableSeconds,
+      isStabilized,
+    };
+  });
+
+  next = {
+    ...next,
+    waterTankMl,
+    boilingTubes: updatedTubes,
+  };
+
+  if (filledAnyTube) {
+    next = markTaskCompleted(next, 'fill-boiling-tube');
+  }
+  if (stabilizedAnyTube) {
+    next = markTaskCompleted(
+      next,
+      'stabilize-boiling',
+      `Boiling stabilized near ${boilingPointC.toFixed(1)}°C! Record your reading at the Boiling Tubes.`
+    );
   }
 
   return next;
