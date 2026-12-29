@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
 function createMockContext2D(): CanvasRenderingContext2D {
@@ -24,13 +24,19 @@ function createMockContext2D(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-describe('App', () => {
-  it('renders a 1280x720 canvas that fits the window without stretching and draws the hearth', () => {
-    const mockCtx = createMockContext2D();
-    const getContextSpy = vi
-      .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue(mockCtx);
+describe('App menu navigation and scenes', () => {
+  let mockCtx: CanvasRenderingContext2D;
 
+  beforeEach(() => {
+    mockCtx = createMockContext2D();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('renders the title screen with brass instrument canvas, surveyor letter, and menu buttons', () => {
     render(<App />);
 
     const canvas = screen.getByLabelText('Ember Hypsometer game canvas') as HTMLCanvasElement;
@@ -41,10 +47,82 @@ describe('App', () => {
     expect(canvas.className).toContain('max-w-full');
     expect(canvas.className).toContain('max-h-full');
 
-    expect(getContextSpy).toHaveBeenCalledWith('2d');
-    expect(mockCtx.createRadialGradient).toHaveBeenCalled();
-    expect(mockCtx.fillRect).toHaveBeenCalledWith(0, 0, 1280, 720);
+    expect(screen.getByRole('heading', { name: 'Ember Hypsometer' })).toBeInTheDocument();
 
-    getContextSpy.mockRestore();
+    const letter = screen.getByLabelText('Surveyor Dispatch Letter');
+    expect(letter).toHaveTextContent(/measure the height of two mountain camps/i);
+    expect(letter).toHaveTextContent(/Foothill Forge/i);
+    expect(letter).toHaveTextContent(/High Ridge Hearth/i);
+
+    expect(screen.getByRole('button', { name: 'Start Survey' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'How to Play' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
+    expect(mockCtx.fillRect).toHaveBeenCalledWith(0, 0, 1280, 720);
+  });
+
+  it('opens the survey map with Foothill Forge available, High Ridge Hearth locked, and Back returning to title', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    expect(screen.getByLabelText('Survey Map')).toBeInTheDocument();
+
+    const foothillBtn = screen.getByRole('button', { name: /^Foothill Forge/i });
+    const highRidgeBtn = screen.getByRole('button', { name: /^High Ridge Hearth/i });
+
+    expect(foothillBtn).toBeEnabled();
+    expect(foothillBtn).toHaveTextContent(/Available/i);
+    expect(highRidgeBtn).toBeDisabled();
+    expect(highRidgeBtn).toHaveTextContent(/Locked/i);
+
+    // Clicking locked camp keeps user on the map
+    fireEvent.click(highRidgeBtn);
+    expect(screen.getByLabelText('Survey Map')).toBeInTheDocument();
+
+    // Back returns to title
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
+  });
+
+  it('opens the Foothill Forge camp scene with the glowing hearth and allows returning to the map', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Survey' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Foothill Forge/i }));
+
+    expect(screen.getByLabelText('Camp Scene')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Foothill Forge' })).toBeInTheDocument();
+    expect(mockCtx.createRadialGradient).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Map' }));
+    expect(screen.getByLabelText('Survey Map')).toBeInTheDocument();
+  });
+
+  it('opens How to Play and returns to the title screen with Back', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'How to Play' }));
+    expect(screen.getByLabelText('How to Play')).toBeInTheDocument();
+    expect(screen.getByText(/boiling temperature/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
+  });
+
+  it('opens Settings, toggles options, and returns to the title screen with Back', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByLabelText('Settings')).toBeInTheDocument();
+
+    const unitBtn = screen.getByRole('button', { name: 'Celsius (°C)' });
+    fireEvent.click(unitBtn);
+    expect(screen.getByRole('button', { name: 'Fahrenheit (°F)' })).toBeInTheDocument();
+
+    const soundBtn = screen.getByRole('button', { name: 'On' });
+    fireEvent.click(soundBtn);
+    expect(screen.getAllByRole('button', { name: 'Off' }).length).toBe(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByLabelText('Title Screen')).toBeInTheDocument();
   });
 });
