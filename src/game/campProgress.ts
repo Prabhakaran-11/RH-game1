@@ -6,6 +6,8 @@ import {
 import {
   FOOTHILL_FORGE_PRESSURE_KPA,
   antoineBoilingPointC,
+  antoineVaporPressureKpa,
+  elevationFromPressureIsa,
 } from './hypsometry';
 import {
   CalibrationBath,
@@ -51,7 +53,24 @@ export type TaskId =
   | 'test-hot-ref'
   | 'adjust-scale'
   | 'verify-calibration-tolerance'
-  | 'accept-calibration';
+  | 'accept-calibration'
+  | 'collect-reading-1'
+  | 'collect-reading-2'
+  | 'collect-reading-3'
+  | 'open-survey-notebook'
+  | 'calc-mean-temp'
+  | 'convert-antoine-pressure'
+  | 'estimate-isa-elevation'
+  | 'verify-notebook-steps'
+  | 'submit-camp-survey';
+
+export interface SurveyNotebookState {
+  meanTempC: number | null;
+  computedPressureKpa: number | null;
+  estimatedElevationM: number | null;
+  stepsVerified: boolean;
+  surveySubmitted: boolean;
+}
 
 export type TubeId = 'tube-1' | 'tube-2' | 'tube-3';
 
@@ -92,6 +111,7 @@ export interface CampProgressState {
   pressureKpa: number;
   boilingTubes: BoilingTubeState[];
   thermometer: ThermometerCalibrationState;
+  notebook: SurveyNotebookState;
   fieldNote: string;
 }
 
@@ -150,6 +170,15 @@ export function createInitialCampProgress(): CampProgressState {
       { id: 'adjust-scale', number: 33, label: 'Adjust Scale factor', completed: false },
       { id: 'verify-calibration-tolerance', number: 34, label: 'Get both within ±0.3°C', completed: false },
       { id: 'accept-calibration', number: 35, label: 'Accept calibration', completed: false },
+      { id: 'collect-reading-1', number: 36, label: 'Collect 1st stable reading', completed: false },
+      { id: 'collect-reading-2', number: 37, label: 'Collect 2nd stable reading', completed: false },
+      { id: 'collect-reading-3', number: 38, label: 'Collect 3rd stable reading', completed: false },
+      { id: 'open-survey-notebook', number: 39, label: 'Open Survey Notebook', completed: false },
+      { id: 'calc-mean-temp', number: 40, label: 'Calculate mean boiling temp', completed: false },
+      { id: 'convert-antoine-pressure', number: 41, label: 'Convert mean to pressure (kPa)', completed: false },
+      { id: 'estimate-isa-elevation', number: 42, label: 'Estimate elevation (ISA)', completed: false },
+      { id: 'verify-notebook-steps', number: 43, label: 'Review notebook steps & units', completed: false },
+      { id: 'submit-camp-survey', number: 44, label: 'Submit Foothill Forge survey', completed: false },
     ],
     binCharcoal: INITIAL_BIN_CHARCOAL,
     bagCharcoal: INITIAL_BAG_CHARCOAL,
@@ -197,6 +226,13 @@ export function createInitialCampProgress(): CampProgressState {
       },
     ],
     thermometer: createInitialThermometerState(),
+    notebook: {
+      meanTempC: null,
+      computedPressureKpa: null,
+      estimatedElevationM: null,
+      stepsVerified: false,
+      surveySubmitted: false,
+    },
     fieldNote:
       'Arrived at Foothill Forge. Visit the Survey Desk on the far right to review the commission.',
   };
@@ -226,11 +262,16 @@ export function onOpenStation(
   stationId: StationId
 ): CampProgressState {
   if (stationId === 'survey-desk') {
-    return markTaskCompleted(
+    let next = markTaskCompleted(
       state,
       'visit-desk',
-      'At the Survey Desk. Open and read the assignment dispatch to begin.'
+      'At the Survey Desk. Read the assignment or use the Survey Notebook to compute elevation.'
     );
+    const readingsCount = next.boilingTubes.filter((t) => t.recordedReadingC !== null).length;
+    if (readingsCount > 0) {
+      next = markTaskCompleted(next, 'open-survey-notebook');
+    }
+    return next;
   }
   if (stationId === 'hearth') {
     return markTaskCompleted(
@@ -518,7 +559,8 @@ export function onRecordTubeReading(
     };
   }
 
-  const reading = Number(tube.tempC.toFixed(2));
+  // Keep full floating-point precision until display
+  const reading = tube.tempC;
   let next: CampProgressState = {
     ...state,
     boilingTubes: state.boilingTubes.map((t) =>
@@ -528,7 +570,97 @@ export function onRecordTubeReading(
   next = markTaskCompleted(
     next,
     'record-boil-reading',
-    `Recorded ${reading.toFixed(1)}°C from ${tube.label} at ${state.pressureKpa.toFixed(2)} kPa.`
+    `Recorded ${reading.toFixed(2)}°C from ${tube.label} at ${state.pressureKpa.toFixed(2)} kPa.`
+  );
+  const count = next.boilingTubes.filter((t) => t.recordedReadingC !== null).length;
+  if (count >= 1) next = markTaskCompleted(next, 'collect-reading-1');
+  if (count >= 2) next = markTaskCompleted(next, 'collect-reading-2');
+  if (count >= 3) next = markTaskCompleted(next, 'collect-reading-3');
+  return next;
+}
+
+export function onCalculateMeanTemp(state: CampProgressState): CampProgressState {
+  const readings = state.boilingTubes
+    .map((t) => t.recordedReadingC)
+    .filter((v): v is number => v !== null);
+  if (readings.length < 3) {
+    return {
+      ...state,
+      fieldNote: `Need 3 stable readings before calculating the mean (currently ${readings.length}/3).`,
+    };
+  }
+  const meanTempC = readings.reduce((sum, v) => sum + v, 0) / readings.length;
+  let next: CampProgressState = {
+    ...state,
+    notebook: { ...state.notebook, meanTempC },
+  };
+  next = markTaskCompleted(next, 'open-survey-notebook');
+  next = markTaskCompleted(
+    next,
+    'calc-mean-temp',
+    `Mean boiling temperature calculated: ${meanTempC.toFixed(2)}°C.`
+  );
+  return next;
+}
+
+export function onConvertMeanToPressure(state: CampProgressState): CampProgressState {
+  if (state.notebook.meanTempC === null) return state;
+  const computedPressureKpa = antoineVaporPressureKpa(state.notebook.meanTempC);
+  let next: CampProgressState = {
+    ...state,
+    notebook: { ...state.notebook, computedPressureKpa },
+  };
+  next = markTaskCompleted(
+    next,
+    'convert-antoine-pressure',
+    `Converted mean boiling point to pressure: ${computedPressureKpa.toFixed(2)} kPa.`
+  );
+  return next;
+}
+
+export function onEstimateIsaElevation(state: CampProgressState): CampProgressState {
+  if (state.notebook.computedPressureKpa === null) return state;
+  const estimatedElevationM = elevationFromPressureIsa(
+    state.notebook.computedPressureKpa
+  );
+  let next: CampProgressState = {
+    ...state,
+    notebook: { ...state.notebook, estimatedElevationM },
+  };
+  next = markTaskCompleted(
+    next,
+    'estimate-isa-elevation',
+    `Estimated camp elevation: ${Math.round(estimatedElevationM)} m above sea level.`
+  );
+  return next;
+}
+
+export function onVerifyNotebookSteps(state: CampProgressState): CampProgressState {
+  if (state.notebook.estimatedElevationM === null) return state;
+  let next: CampProgressState = {
+    ...state,
+    notebook: { ...state.notebook, stepsVerified: true },
+  };
+  next = markTaskCompleted(
+    next,
+    'verify-notebook-steps',
+    'All notebook steps and units verified. Ready to submit the Foothill Forge survey.'
+  );
+  return next;
+}
+
+export function onSubmitCampSurvey(state: CampProgressState): CampProgressState {
+  if (!state.notebook.stepsVerified || state.notebook.estimatedElevationM === null) {
+    return state;
+  }
+  let next: CampProgressState = {
+    ...state,
+    notebook: { ...state.notebook, surveySubmitted: true },
+  };
+  next = markTaskCompleted(
+    next,
+    'submit-camp-survey',
+    `Foothill Forge survey submitted (${Math.round(state.notebook.estimatedElevationM)} m)!`
   );
   return next;
 }

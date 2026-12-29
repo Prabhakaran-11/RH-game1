@@ -7,6 +7,7 @@ import {
   antoineVaporPressureKpa,
   boilingPointAtElevation,
   elevationFromBoilingPoint,
+  elevationFromPressureIsa,
 } from './hypsometry';
 
 describe('hypsometry', () => {
@@ -29,5 +30,11 @@ describe('hypsometry', () => {
     const bp = antoineBoilingPointC(FOOTHILL_FORGE_PRESSURE_KPA);
     expect(bp).toBeCloseTo(97.8, 1);
     expect(antoineVaporPressureKpa(bp)).toBeCloseTo(FOOTHILL_FORGE_PRESSURE_KPA, 2);
+  });
+
+  it('estimates about 659 meters at 93.64 kPa using the standard atmosphere formula', () => {
+    const elevationM = elevationFromPressureIsa(93.64);
+    expect(elevationM).toBeGreaterThan(655);
+    expect(elevationM).toBeLessThan(665);
   });
 });

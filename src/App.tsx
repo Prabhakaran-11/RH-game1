@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { GearBenchPanel } from './components/GearBenchPanel';
 import { HeatDial } from './components/HeatDial';
+import { SurveyNotebookPanel } from './components/SurveyNotebookPanel';
 import { ThermometerPanel } from './components/ThermometerPanel';
 import {
   AirflowLevel,
@@ -13,8 +14,11 @@ import {
   onAcceptCalibration,
   onAdjustScaleFactor,
   onAdjustZeroOffset,
+  onCalculateMeanTemp,
   onCollectCharcoal,
   onConfirmSteadyHearth,
+  onConvertMeanToPressure,
+  onEstimateIsaElevation,
   onLightHearth,
   onLoadHopper,
   onOpenStation,
@@ -25,9 +29,11 @@ import {
   onRefillBagFromBin,
   onSelectCalibrationBath,
   onSetAirflow,
+  onSubmitCampSurvey,
   onToggleTubeValve,
   onUpdateGearFrame,
   onVentHeat,
+  onVerifyNotebookSteps,
   stepHearthSimulation,
 } from './game/campProgress';
 import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
@@ -480,22 +486,29 @@ export function App() {
                 </p>
 
                 {activeStation.id === 'survey-desk' && (
-                  <div className="mt-4 pt-3 border-t border-stone-800 flex justify-end">
-                    <button
-                      type="button"
-                      disabled={
-                        campProgress.tasks.find((t) => t.id === 'read-assignment')
-                          ?.completed
-                      }
-                      onClick={() => setCampProgress((prev) => onReadAssignment(prev))}
-                      className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-400 text-stone-950 font-semibold text-xs transition cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      {campProgress.tasks.find((t) => t.id === 'read-assignment')
-                        ?.completed
-                        ? 'Assignment Read'
-                        : 'Read Assignment'}
-                    </button>
-                  </div>
+                  <SurveyNotebookPanel
+                    tubes={campProgress.boilingTubes}
+                    notebook={campProgress.notebook}
+                    assignmentRead={isTaskCompleted(campProgress, 'read-assignment')}
+                    onReadAssignment={() =>
+                      setCampProgress((prev) => onReadAssignment(prev))
+                    }
+                    onCalculateMean={() =>
+                      setCampProgress((prev) => onCalculateMeanTemp(prev))
+                    }
+                    onConvertPressure={() =>
+                      setCampProgress((prev) => onConvertMeanToPressure(prev))
+                    }
+                    onEstimateElevation={() =>
+                      setCampProgress((prev) => onEstimateIsaElevation(prev))
+                    }
+                    onVerifySteps={() =>
+                      setCampProgress((prev) => onVerifyNotebookSteps(prev))
+                    }
+                    onSubmitSurvey={() =>
+                      setCampProgress((prev) => onSubmitCampSurvey(prev))
+                    }
+                  />
                 )}
 
                 {activeStation.id === 'charcoal-bin' && (

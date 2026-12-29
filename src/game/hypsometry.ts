@@ -13,6 +13,27 @@ const MMHG_PER_ATM = 760;
 
 export const FOOTHILL_FORGE_PRESSURE_KPA = 93.65;
 
+// International Standard Atmosphere (ISA) troposphere constants
+const ISA_T0_K = 288.15;
+const ISA_LAPSE_K_PER_M = 0.0065;
+const ISA_R_J_PER_MOL_K = 8.3144598;
+const ISA_G_M_PER_S2 = 9.80665;
+const ISA_M_KG_PER_MOL = 0.0289644;
+const ISA_EXPONENT =
+  (ISA_R_J_PER_MOL_K * ISA_LAPSE_K_PER_M) / (ISA_G_M_PER_S2 * ISA_M_KG_PER_MOL);
+
+/**
+ * Estimates elevation (meters above sea level) from atmospheric pressure (kPa)
+ * using the International Standard Atmosphere (ISA) barometric formula.
+ * Keeps full floating-point precision; at 93.64 kPa returns ~660 m (~659 m).
+ */
+export function elevationFromPressureIsa(pressureKpa: number): number {
+  return (
+    (ISA_T0_K / ISA_LAPSE_K_PER_M) *
+    (1 - Math.pow(pressureKpa / KPA_PER_ATM, ISA_EXPONENT))
+  );
+}
+
 /**
  * Computes the boiling point of water (°C) at a given atmospheric pressure (kPa)
  * using the Antoine equation with consistent unit conversion (kPa -> mmHg, °C).

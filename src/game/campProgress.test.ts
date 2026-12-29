@@ -14,8 +14,11 @@ import {
   onAcceptCalibration,
   onAdjustScaleFactor,
   onAdjustZeroOffset,
+  onCalculateMeanTemp,
   onCollectCharcoal,
   onConfirmSteadyHearth,
+  onConvertMeanToPressure,
+  onEstimateIsaElevation,
   onLightHearth,
   onLoadHopper,
   onOpenStation,
@@ -26,16 +29,18 @@ import {
   onRefillBagFromBin,
   onSelectCalibrationBath,
   onSetAirflow,
+  onSubmitCampSurvey,
   onToggleTubeValve,
   onUpdateGearFrame,
   onVentHeat,
+  onVerifyNotebookSteps,
   stepHearthSimulation,
 } from './campProgress';
 
 describe('campProgress', () => {
-  it('starts with 35 incomplete tasks, 100 bin charcoal, 20 bag charcoal, 40-unit hopper, and 3000 mL water tank', () => {
+  it('starts with 44 incomplete tasks, 100 bin charcoal, 20 bag charcoal, 40-unit hopper, and 3000 mL water tank', () => {
     const state = createInitialCampProgress();
-    expect(state.tasks).toHaveLength(35);
+    expect(state.tasks).toHaveLength(44);
     expect(state.tasks.every((t) => !t.completed)).toBe(true);
     expect(state.waterTankMl).toBe(INITIAL_WATER_TANK_ML);
     expect(state.boilingTubes).toHaveLength(3);
@@ -268,5 +273,58 @@ describe('campProgress', () => {
     state = onAcceptCalibration(state);
     expect(state.thermometer.calibrated).toBe(true);
     expect(isTaskCompleted(state, 'accept-calibration')).toBe(true);
+  });
+
+  it('completes tasks 36 to 44 at the Survey Desk using full precision until display', () => {
+    let state = createInitialCampProgress();
+    state = onLoadHopper(state, 30);
+    state = onLightHearth(state);
+    state = onUpdateGearFrame(state, {
+      slot1: 12,
+      slot2: 24,
+      slot3Optional: null,
+      slot4Output: 36,
+      wireConnected: true,
+    });
+
+    // Open all 3 tube valves and step until filled and stabilized
+    state = onToggleTubeValve(state, 'tube-1');
+    state = onToggleTubeValve(state, 'tube-2');
+    state = onToggleTubeValve(state, 'tube-3');
+    for (let i = 0; i < 20; i++) {
+      state = stepHearthSimulation(state, 0.5);
+    }
+
+    // Tasks 36–38: Collect 3 stable readings
+    state = onRecordTubeReading(state, 'tube-1');
+    expect(isTaskCompleted(state, 'collect-reading-1')).toBe(true);
+    state = onRecordTubeReading(state, 'tube-2');
+    expect(isTaskCompleted(state, 'collect-reading-2')).toBe(true);
+    state = onRecordTubeReading(state, 'tube-3');
+    expect(isTaskCompleted(state, 'collect-reading-3')).toBe(true);
+
+    // Task 39–44: Survey Notebook steps
+    state = onOpenStation(state, 'survey-desk');
+    expect(isTaskCompleted(state, 'open-survey-notebook')).toBe(true);
+
+    state = onCalculateMeanTemp(state);
+    expect(state.notebook.meanTempC).toBeCloseTo(97.8137, 3);
+    expect(isTaskCompleted(state, 'calc-mean-temp')).toBe(true);
+
+    state = onConvertMeanToPressure(state);
+    expect(state.notebook.computedPressureKpa).toBeCloseTo(93.65, 2);
+    expect(isTaskCompleted(state, 'convert-antoine-pressure')).toBe(true);
+
+    state = onEstimateIsaElevation(state);
+    expect(state.notebook.estimatedElevationM).toBeGreaterThan(655);
+    expect(state.notebook.estimatedElevationM).toBeLessThan(665);
+    expect(isTaskCompleted(state, 'estimate-isa-elevation')).toBe(true);
+
+    state = onVerifyNotebookSteps(state);
+    expect(isTaskCompleted(state, 'verify-notebook-steps')).toBe(true);
+
+    state = onSubmitCampSurvey(state);
+    expect(state.notebook.surveySubmitted).toBe(true);
+    expect(isTaskCompleted(state, 'submit-camp-survey')).toBe(true);
   });
 });
