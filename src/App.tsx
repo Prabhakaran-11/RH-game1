@@ -41,18 +41,25 @@ import {
 import { createInitialEmbers, updateEmbers } from './game/hearthRenderer';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/hypsometry';
 import {
+  RIDGE_GUST_SCHEDULE,
   RidgeProgressState,
   createInitialRidgeProgress,
+  getGustForecast,
   getRidgeCoolingRate,
   isEquipmentShielded,
   isRidgeTaskCompleted,
+  onCheckGustForecast,
   onConfirmRidgeShelter,
   onMoveWindShield,
   onOpenRidgeStation,
   onReadWindDirection,
+  onRestoreGustCheckpoint,
   onRidgeCollectCharcoal,
   onRidgeLoadAndLight,
+  onRidgeLoadFuel,
   onRidgePumpBellows,
+  onRidgeSetAirflow,
+  onStartGustChallenge,
   stepRidgeSimulation,
 } from './game/ridgeProgress';
 import {
@@ -690,6 +697,52 @@ export function App() {
                   }
                 />
 
+                {isRidgeCamp && (
+                  <div
+                    aria-label="Gust Forecast Banner"
+                    className="pointer-events-auto bg-stone-950/85 border border-sky-700/60 rounded-sm px-3 py-2 text-[11px] text-sky-100 space-y-1.5"
+                  >
+                    {(() => {
+                      const forecast = getGustForecast(ridgeProgress.gustChallengeElapsed);
+                      return (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="uppercase tracking-wider text-[10px] font-semibold text-sky-400">
+                              Gust Forecast
+                            </span>
+                            {ridgeProgress.gustCheckpoint && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateRidgeMilestone((prev) =>
+                                    onRestoreGustCheckpoint(prev)
+                                  )
+                                }
+                                className="px-2 py-0.5 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold text-[10px] cursor-pointer"
+                              >
+                                Retry Checkpoint
+                              </button>
+                            )}
+                          </div>
+                          {ridgeProgress.gustChallengeActive ? (
+                            <p>
+                              {forecast.activeGust
+                                ? `${forecast.activeGust.label} ACTIVE: ${forecast.activeGust.direction.toUpperCase()} (${forecast.activeGust.speedKmh} km/h)`
+                                : forecast.nextGust
+                                ? `Approaching ${forecast.nextGust.label} (${forecast.nextGust.direction.toUpperCase()}, ${forecast.nextGust.speedKmh} km/h) in ${forecast.secondsUntilNext}s`
+                                : 'All gusts passing — hold steady!'}
+                            </p>
+                          ) : (
+                            <p className="text-stone-300">
+                              Upcoming: Gust 1 ({RIDGE_GUST_SCHEDULE[0].direction.toUpperCase()}) → Gust 2 ({RIDGE_GUST_SCHEDULE[1].direction.toUpperCase()})
+                            </p>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+
                 <aside
                   aria-label="Field Note"
                   className="bg-amber-50/95 text-stone-900 border border-amber-900/40 rounded-sm px-3 py-2 shadow-md"
@@ -749,6 +802,39 @@ export function App() {
                       >
                         {ridgeProgress.windRead ? 'Wind Recorded' : 'Read Wind Direction'}
                       </button>
+                    </div>
+                    <div className="bg-stone-900/90 border border-stone-700/70 rounded-sm p-3 space-y-2">
+                      <p className="text-amber-200 font-semibold">
+                        Approaching Gust Forecast (Repeatable Pattern)
+                      </p>
+                      <ul className="text-[11px] text-stone-300 space-y-0.5">
+                        {RIDGE_GUST_SCHEDULE.map((g) => (
+                          <li key={g.id}>
+                            {g.label}: {g.startSec}s–{g.endSec}s from{' '}
+                            <strong>{g.direction.toUpperCase()}</strong> ({g.speedKmh} km/h)
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateRidgeMilestone((prev) => onCheckGustForecast(prev))
+                          }
+                          className="px-3 py-1.5 rounded-sm bg-stone-800 hover:bg-stone-700 text-sky-200 border border-sky-700/50 font-semibold cursor-pointer"
+                        >
+                          Log Gust Forecast
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateRidgeMilestone((prev) => onStartGustChallenge(prev))
+                          }
+                          className="px-3 py-1.5 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold cursor-pointer"
+                        >
+                          Save Checkpoint &amp; Start Two-Gust Challenge
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -838,7 +924,20 @@ export function App() {
                         {Math.round(ridgeProgress.hearthTemp)}°C
                       </span>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRidgeMilestone((prev) => onRidgeLoadFuel(prev, 10))
+                        }
+                        disabled={
+                          ridgeProgress.bagCharcoal <= 0 ||
+                          ridgeProgress.hopperCharcoal >= HOPPER_MAX_CHARCOAL
+                        }
+                        className="px-3 py-1.5 rounded-sm bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-500 text-stone-950 font-semibold cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        Load Fuel (+10)
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -867,16 +966,41 @@ export function App() {
                 )}
 
                 {isRidgeCamp && activeStation.id === 'bellows' && (
-                  <div className="mt-4 pt-3 border-t border-stone-800 flex justify-end text-xs">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateRidgeMilestone((prev) => onRidgePumpBellows(prev))
-                      }
-                      className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold cursor-pointer"
-                    >
-                      Pump Ridge Bellows
-                    </button>
+                  <div className="mt-4 pt-3 border-t border-stone-800 space-y-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-stone-300">Ridge Airflow Damper:</span>
+                      <div className="flex gap-1.5">
+                        {(['low', 'medium', 'high'] as AirflowLevel[]).map((level) => (
+                          <button
+                            key={level}
+                            type="button"
+                            onClick={() =>
+                              updateRidgeMilestone((prev) =>
+                                onRidgeSetAirflow(prev, level)
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-sm font-semibold capitalize border cursor-pointer ${
+                              ridgeProgress.airflow === level
+                                ? 'bg-amber-500 text-stone-950 border-amber-400'
+                                : 'bg-stone-800 text-stone-200 border-stone-700 hover:bg-stone-700'
+                            }`}
+                          >
+                            {level}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRidgeMilestone((prev) => onRidgePumpBellows(prev))
+                        }
+                        className="px-4 py-2 rounded-sm bg-amber-600 hover:bg-amber-500 text-stone-950 font-semibold cursor-pointer"
+                      >
+                        Pump Ridge Bellows
+                      </button>
+                    </div>
                   </div>
                 )}
 

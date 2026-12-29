@@ -24,7 +24,50 @@ export type RidgeTaskId =
   | 'ridge-position-shield'
   | 'ridge-light-hearth'
   | 'ridge-observe-heat-gain'
-  | 'ridge-confirm-shelter';
+  | 'ridge-confirm-shelter'
+  | 'ridge-review-forecast'
+  | 'ridge-save-checkpoint'
+  | 'ridge-load-gust-fuel'
+  | 'ridge-adjust-airflow'
+  | 'ridge-pump-bellows'
+  | 'ridge-survive-gust-1'
+  | 'ridge-shift-shield-east'
+  | 'ridge-survive-gust-2'
+  | 'ridge-conserve-fuel'
+  | 'ridge-complete-gust-challenge';
+
+export interface GustEvent {
+  id: 1 | 2;
+  label: string;
+  startSec: number;
+  endSec: number;
+  direction: WindDirection;
+  speedKmh: number;
+}
+
+export interface GustForecastInfo {
+  activeGust: GustEvent | null;
+  nextGust: GustEvent | null;
+  secondsUntilNext: number | null;
+}
+
+export interface RidgeCheckpoint {
+  binCharcoal: number;
+  bagCharcoal: number;
+  hopperCharcoal: number;
+  hearthTemp: number;
+  hearthLit: boolean;
+  airflow: AirflowLevel;
+  shieldPosition: ShieldPosition;
+}
+
+export const RIDGE_GUST_SCHEDULE: readonly GustEvent[] = [
+  { id: 1, label: 'Gust 1', startSec: 4, endSec: 10, direction: 'west', speedKmh: 58 },
+  { id: 2, label: 'Gust 2', startSec: 14, endSec: 20, direction: 'east', speedKmh: 64 },
+] as const;
+
+export const GUST_CHALLENGE_LIMITED_BAG = 20;
+export const GUST_CHALLENGE_LIMITED_HOPPER = 20;
 
 export interface RidgeTask {
   id: RidgeTaskId;
@@ -50,6 +93,13 @@ export interface RidgeProgressState {
   windSpeedKmh: number;
   windRead: boolean;
   shieldPosition: ShieldPosition;
+  gustChallengeActive: boolean;
+  gustChallengeElapsed: number;
+  gust1SteadySec: number;
+  gust2SteadySec: number;
+  gust1Survived: boolean;
+  gust2Survived: boolean;
+  gustCheckpoint: RidgeCheckpoint | null;
   fieldNote: string;
 }
 
@@ -76,6 +126,16 @@ export function createInitialRidgeProgress(): RidgeProgressState {
       { id: 'ridge-light-hearth', number: 8, label: 'Load & light Ridge Hearth', completed: false },
       { id: 'ridge-observe-heat-gain', number: 9, label: 'Observe shielded heat retention', completed: false },
       { id: 'ridge-confirm-shelter', number: 10, label: 'Confirm sheltered workshop', completed: false },
+      { id: 'ridge-review-forecast', number: 11, label: 'Review gust forecast', completed: false },
+      { id: 'ridge-save-checkpoint', number: 12, label: 'Save pre-challenge checkpoint', completed: false },
+      { id: 'ridge-load-gust-fuel', number: 13, label: 'Load fuel for gust challenge', completed: false },
+      { id: 'ridge-adjust-airflow', number: 14, label: 'Adjust ridge airflow damper', completed: false },
+      { id: 'ridge-pump-bellows', number: 15, label: 'Pump ridge bellows', completed: false },
+      { id: 'ridge-survive-gust-1', number: 16, label: 'Hold steady heat through Gust 1', completed: false },
+      { id: 'ridge-shift-shield-east', number: 17, label: 'Shift shield East for Gust 2', completed: false },
+      { id: 'ridge-survive-gust-2', number: 18, label: 'Hold steady heat through Gust 2', completed: false },
+      { id: 'ridge-conserve-fuel', number: 19, label: 'Finish with charcoal remaining', completed: false },
+      { id: 'ridge-complete-gust-challenge', number: 20, label: 'Complete two-gust challenge', completed: false },
     ],
     binCharcoal: RIDGE_INITIAL_BIN_CHARCOAL,
     bagCharcoal: RIDGE_INITIAL_BAG_CHARCOAL,
@@ -92,6 +152,13 @@ export function createInitialRidgeProgress(): RidgeProgressState {
     windSpeedKmh: 42,
     windRead: false,
     shieldPosition: 'stowed',
+    gustChallengeActive: false,
+    gustChallengeElapsed: 0,
+    gust1SteadySec: 0,
+    gust2SteadySec: 0,
+    gust1Survived: false,
+    gust2Survived: false,
+    gustCheckpoint: null,
     fieldNote:
       'Arrived at snowy High Ridge Hearth. Explore the workshop, check the Wind Gauge, and position the movable Wind Shield.',
   };
@@ -112,6 +179,22 @@ export function getRidgeCoolingRate(state: RidgeProgressState): number {
   return isEquipmentShielded(state)
     ? SHIELDED_COOLING_RATE_C_PER_SEC
     : EXPOSED_COOLING_RATE_C_PER_SEC;
+}
+
+export function getGustForecast(elapsedSeconds: number): GustForecastInfo {
+  const activeGust =
+    RIDGE_GUST_SCHEDULE.find(
+      (g) => elapsedSeconds >= g.startSec && elapsedSeconds < g.endSec
+    ) ?? null;
+  const nextGust =
+    RIDGE_GUST_SCHEDULE.find((g) => g.startSec > elapsedSeconds) ?? null;
+  return {
+    activeGust,
+    nextGust,
+    secondsUntilNext: nextGust
+      ? Math.max(0, Number((nextGust.startSec - elapsedSeconds).toFixed(1)))
+      : null,
+  };
 }
 
 function markRidgeTask(
@@ -201,6 +284,129 @@ export function onMoveWindShield(
       fieldNote: `Shield is ${position.toUpperCase()}, but wind is from the ${state.windDirection.toUpperCase()} — equipment remains exposed and cools fast!`,
     };
   }
+  if (state.gustChallengeActive && state.gust1Survived && position === 'east') {
+    next = markRidgeTask(
+      next,
+      'ridge-shift-shield-east',
+      'Shield shifted EAST ahead of Gust 2! Hold steady heat through the second gust.'
+    );
+  }
+  return next;
+}
+
+export function onCheckGustForecast(
+  state: RidgeProgressState
+): RidgeProgressState {
+  return markRidgeTask(
+    state,
+    'ridge-review-forecast',
+    'Forecast: Gust 1 (West, 58 km/h at 4–10s), then Gust 2 (East, 64 km/h at 14–20s). Save checkpoint to begin.'
+  );
+}
+
+export function onStartGustChallenge(
+  state: RidgeProgressState
+): RidgeProgressState {
+  const checkpoint: RidgeCheckpoint = {
+    binCharcoal: 0,
+    bagCharcoal: GUST_CHALLENGE_LIMITED_BAG,
+    hopperCharcoal: GUST_CHALLENGE_LIMITED_HOPPER,
+    hearthTemp: 265,
+    hearthLit: true,
+    airflow: 'medium',
+    shieldPosition: 'west',
+  };
+
+  let next: RidgeProgressState = {
+    ...state,
+    binCharcoal: checkpoint.binCharcoal,
+    bagCharcoal: checkpoint.bagCharcoal,
+    hopperCharcoal: checkpoint.hopperCharcoal,
+    hearthTemp: checkpoint.hearthTemp,
+    hearthLit: checkpoint.hearthLit,
+    airflow: checkpoint.airflow,
+    shieldPosition: checkpoint.shieldPosition,
+    windDirection: 'west',
+    windSpeedKmh: 42,
+    overheated: false,
+    outOfFuel: false,
+    gustChallengeActive: true,
+    gustChallengeElapsed: 0,
+    gust1SteadySec: 0,
+    gust2SteadySec: 0,
+    gust1Survived: false,
+    gust2Survived: false,
+    gustCheckpoint: checkpoint,
+  };
+  next = markRidgeTask(
+    next,
+    'ridge-save-checkpoint',
+    'Checkpoint saved! Limited charcoal (20 hopper + 20 bag). Hold steady heat through Gust 1 (West) and Gust 2 (East).'
+  );
+  return next;
+}
+
+export function onRestoreGustCheckpoint(
+  state: RidgeProgressState
+): RidgeProgressState {
+  if (!state.gustCheckpoint) return state;
+  const cp = state.gustCheckpoint;
+  return {
+    ...state,
+    binCharcoal: cp.binCharcoal,
+    bagCharcoal: cp.bagCharcoal,
+    hopperCharcoal: cp.hopperCharcoal,
+    hearthTemp: cp.hearthTemp,
+    hearthLit: cp.hearthLit,
+    airflow: cp.airflow,
+    shieldPosition: cp.shieldPosition,
+    windDirection: 'west',
+    windSpeedKmh: 42,
+    overheated: false,
+    outOfFuel: false,
+    gustChallengeActive: true,
+    gustChallengeElapsed: 0,
+    gust1SteadySec: 0,
+    gust2SteadySec: 0,
+    gust1Survived: false,
+    gust2Survived: false,
+    fieldNote:
+      'Restored pre-challenge checkpoint! Hopper refilled and the repeatable two-gust pattern restarted.',
+  };
+}
+
+export function onRidgeLoadFuel(
+  state: RidgeProgressState,
+  amount = 10
+): RidgeProgressState {
+  const space = Math.max(0, HOPPER_MAX_CHARCOAL - state.hopperCharcoal);
+  const transfer = Math.min(amount, space, state.bagCharcoal);
+  if (transfer <= 0) return state;
+
+  let next: RidgeProgressState = {
+    ...state,
+    bagCharcoal: state.bagCharcoal - transfer,
+    hopperCharcoal: state.hopperCharcoal + transfer,
+    outOfFuel: false,
+  };
+  next = markRidgeTask(
+    next,
+    'ridge-load-gust-fuel',
+    `Loaded ${transfer} units into the Ridge hopper (${Math.round(next.hopperCharcoal)}/${HOPPER_MAX_CHARCOAL}).`
+  );
+  return next;
+}
+
+export function onRidgeSetAirflow(
+  state: RidgeProgressState,
+  airflow: AirflowLevel
+): RidgeProgressState {
+  let next: RidgeProgressState = { ...state, airflow };
+  next = markRidgeTask(
+    next,
+    'ridge-adjust-airflow',
+    `Ridge airflow damper set to ${airflow}.`
+  );
   return next;
 }
 
@@ -258,11 +464,13 @@ export function onRidgePumpBellows(
   if (!state.hearthLit || state.hopperCharcoal <= 0) return state;
   const boost = isEquipmentShielded(state) ? 45 : 22;
   const hearthTemp = Math.min(DIAL_MAX_TEMP, state.hearthTemp + boost);
-  return {
+  let next: RidgeProgressState = {
     ...state,
     hearthTemp,
     overheated: hearthTemp >= OVERHEAT_TEMP,
   };
+  next = markRidgeTask(next, 'ridge-pump-bellows');
+  return next;
 }
 
 export function onConfirmRidgeShelter(
@@ -292,13 +500,41 @@ export function stepRidgeSimulation(
 ): RidgeProgressState {
   if (dtSeconds <= 0) return state;
 
-  const shielded = isEquipmentShielded(state);
-  const coolingRate = getRidgeCoolingRate(state);
+  let gustChallengeElapsed = state.gustChallengeElapsed;
+  let windDirection = state.windDirection;
+  let windSpeedKmh = state.windSpeedKmh;
+  let gust1SteadySec = state.gust1SteadySec;
+  let gust2SteadySec = state.gust2SteadySec;
+  let gust1Survived = state.gust1Survived;
+  let gust2Survived = state.gust2Survived;
+  let gustChallengeActive = state.gustChallengeActive;
+
+  if (gustChallengeActive) {
+    gustChallengeElapsed += dtSeconds;
+    const forecast = getGustForecast(gustChallengeElapsed);
+    if (forecast.activeGust) {
+      windDirection = forecast.activeGust.direction;
+      windSpeedKmh = forecast.activeGust.speedKmh;
+    } else if (forecast.nextGust) {
+      windDirection = forecast.nextGust.direction;
+      windSpeedKmh = 36;
+    }
+  }
+
+  const windState: RidgeProgressState = {
+    ...state,
+    windDirection,
+    windSpeedKmh,
+  };
+  const shielded = isEquipmentShielded(windState);
+  const coolingRate = getRidgeCoolingRate(windState);
   let { hopperCharcoal, hearthLit, hearthTemp, steadyHoldSeconds, overheated, outOfFuel } =
     state;
 
   if (hearthLit && hopperCharcoal > 0) {
-    const burnRate = shielded ? 1.0 : 1.5;
+    const burnRate =
+      (state.airflow === 'low' ? 0.65 : state.airflow === 'medium' ? 1.0 : 1.65) *
+      (shielded ? 1.0 : 1.35);
     const baseEq =
       state.airflow === 'low' ? 190 : state.airflow === 'medium' ? 280 : 370;
     const equilibriumTemp = shielded
@@ -324,6 +560,34 @@ export function stepRidgeSimulation(
   const inBand =
     hearthLit && hearthTemp >= TARGET_BAND_MIN && hearthTemp <= TARGET_BAND_MAX;
 
+  if (gustChallengeActive) {
+    const gust1 = RIDGE_GUST_SCHEDULE[0];
+    const gust2 = RIDGE_GUST_SCHEDULE[1];
+    if (
+      gustChallengeElapsed >= gust1.startSec &&
+      gustChallengeElapsed <= gust1.endSec &&
+      inBand
+    ) {
+      gust1SteadySec += dtSeconds;
+      if (gust1SteadySec >= 4) {
+        gust1Survived = true;
+      }
+    }
+    if (
+      gustChallengeElapsed >= gust2.startSec &&
+      gustChallengeElapsed <= gust2.endSec &&
+      inBand
+    ) {
+      gust2SteadySec += dtSeconds;
+      if (gust2SteadySec >= 4) {
+        gust2Survived = true;
+      }
+    }
+    if (gust1Survived && gust2Survived) {
+      gustChallengeActive = false;
+    }
+  }
+
   let next: RidgeProgressState = {
     ...state,
     hopperCharcoal,
@@ -331,6 +595,14 @@ export function stepRidgeSimulation(
     hearthTemp,
     overheated,
     outOfFuel,
+    windDirection,
+    windSpeedKmh,
+    gustChallengeActive,
+    gustChallengeElapsed,
+    gust1SteadySec,
+    gust2SteadySec,
+    gust1Survived,
+    gust2Survived,
   };
 
   if (inBand) {
@@ -346,6 +618,27 @@ export function stepRidgeSimulation(
         'Shielded heat gauge holds steady in the green band! Confirm the sheltered workshop.'
       );
     }
+  }
+
+  if (gust1Survived) {
+    next = markRidgeTask(
+      next,
+      'ridge-survive-gust-1',
+      'Survived Gust 1 (West)! Shift the Wind Shield EAST before Gust 2 hits.'
+    );
+  }
+  if (gust2Survived) {
+    next = markRidgeTask(next, 'ridge-survive-gust-2');
+  }
+  if (gust1Survived && gust2Survived) {
+    if (next.hopperCharcoal + next.bagCharcoal > 0) {
+      next = markRidgeTask(next, 'ridge-conserve-fuel');
+    }
+    next = markRidgeTask(
+      next,
+      'ridge-complete-gust-challenge',
+      'Two-gust challenge complete! Steady heat maintained through both gusts.'
+    );
   }
 
   return next;

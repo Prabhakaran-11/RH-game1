@@ -3,20 +3,29 @@ import { createInitialEmbers } from './hearthRenderer';
 import { GAME_WIDTH } from './hypsometry';
 import {
   EXPOSED_COOLING_RATE_C_PER_SEC,
+  GUST_CHALLENGE_LIMITED_BAG,
+  GUST_CHALLENGE_LIMITED_HOPPER,
   RIDGE_INITIAL_BAG_CHARCOAL,
   RIDGE_INITIAL_BIN_CHARCOAL,
   RIDGE_INITIAL_WATER_TANK_ML,
   SHIELDED_COOLING_RATE_C_PER_SEC,
   createInitialRidgeProgress,
+  getGustForecast,
   getRidgeCoolingRate,
   isEquipmentShielded,
   isRidgeTaskCompleted,
+  onCheckGustForecast,
   onConfirmRidgeShelter,
   onMoveWindShield,
   onOpenRidgeStation,
   onReadWindDirection,
+  onRestoreGustCheckpoint,
   onRidgeCollectCharcoal,
   onRidgeLoadAndLight,
+  onRidgeLoadFuel,
+  onRidgePumpBellows,
+  onRidgeSetAirflow,
+  onStartGustChallenge,
   stepRidgeSimulation,
 } from './ridgeProgress';
 import {
@@ -87,7 +96,7 @@ describe('High Ridge Hearth snowy workshop & wind physics', () => {
     expect(initial.binCharcoal).toBe(RIDGE_INITIAL_BIN_CHARCOAL);
     expect(initial.bagCharcoal).toBe(RIDGE_INITIAL_BAG_CHARCOAL);
     expect(initial.waterTankMl).toBe(RIDGE_INITIAL_WATER_TANK_ML);
-    expect(initial.tasks).toHaveLength(10);
+    expect(initial.tasks).toHaveLength(20);
 
     // Compare cooling rate when unlit from 260°C: exposed vs shielded
     const exposedStart = { ...initial, hearthTemp: 260, shieldPosition: 'stowed' as const };
@@ -135,6 +144,67 @@ describe('High Ridge Hearth snowy workshop & wind physics', () => {
     // Confirm sheltered workshop (Task 10)
     state = onConfirmRidgeShelter(state);
     expect(isRidgeTaskCompleted(state, 'ridge-confirm-shelter')).toBe(true);
-    expect(state.tasks.every((t) => t.completed)).toBe(true);
+    expect(state.tasks.slice(0, 10).every((t) => t.completed)).toBe(true);
+  });
+
+  it('completes ridge tasks 11 to 20 through two repeatable gusts and recovers from empty hopper via checkpoint', () => {
+    let state = createInitialRidgeProgress();
+
+    // Task 11 & 12: Review forecast and save checkpoint with limited charcoal
+    state = onCheckGustForecast(state);
+    expect(isRidgeTaskCompleted(state, 'ridge-review-forecast')).toBe(true);
+
+    state = onStartGustChallenge(state);
+    expect(isRidgeTaskCompleted(state, 'ridge-save-checkpoint')).toBe(true);
+    expect(state.binCharcoal).toBe(0);
+    expect(state.bagCharcoal).toBe(GUST_CHALLENGE_LIMITED_BAG);
+    expect(state.hopperCharcoal).toBe(GUST_CHALLENGE_LIMITED_HOPPER);
+    expect(state.gustCheckpoint).not.toBeNull();
+
+    // Forecast before Gust 1 shows approaching West gust
+    const beforeGust1 = getGustForecast(1);
+    expect(beforeGust1.nextGust?.direction).toBe('west');
+
+    // Simulate burning the hopper completely empty (high airflow)
+    let depleted = onRidgeSetAirflow(state, 'high');
+    for (let i = 0; i < 40; i++) {
+      depleted = stepRidgeSimulation(depleted, 0.5);
+    }
+    expect(depleted.hopperCharcoal).toBe(0);
+    expect(depleted.outOfFuel).toBe(true);
+
+    // Recover from empty hopper via pre-challenge checkpoint -> exact repeatable wind pattern
+    let retry = onRestoreGustCheckpoint(depleted);
+    expect(retry.outOfFuel).toBe(false);
+    expect(retry.hopperCharcoal).toBe(GUST_CHALLENGE_LIMITED_HOPPER);
+    expect(retry.gustChallengeElapsed).toBe(0);
+
+    // Tasks 13–15: Load fuel, adjust airflow, pump bellows
+    retry = onRidgeLoadFuel(retry, 10);
+    retry = onRidgeSetAirflow(retry, 'medium');
+    retry = onRidgePumpBellows(retry);
+    expect(isRidgeTaskCompleted(retry, 'ridge-load-gust-fuel')).toBe(true);
+    expect(isRidgeTaskCompleted(retry, 'ridge-adjust-airflow')).toBe(true);
+    expect(isRidgeTaskCompleted(retry, 'ridge-pump-bellows')).toBe(true);
+
+    // Step through Gust 1 (4s..10s, West) with shield West -> Task 16 completes
+    for (let i = 0; i < 22; i++) {
+      retry = stepRidgeSimulation(retry, 0.5);
+    }
+    expect(retry.gust1Survived).toBe(true);
+    expect(isRidgeTaskCompleted(retry, 'ridge-survive-gust-1')).toBe(true);
+
+    // Shift shield East for approaching Gust 2 -> Task 17 completes
+    retry = onMoveWindShield(retry, 'east');
+    expect(isRidgeTaskCompleted(retry, 'ridge-shift-shield-east')).toBe(true);
+
+    // Step through Gust 2 (14s..20s, East) -> Tasks 18, 19, 20 complete
+    for (let i = 0; i < 20; i++) {
+      retry = stepRidgeSimulation(retry, 0.5);
+    }
+    expect(retry.gust2Survived).toBe(true);
+    expect(isRidgeTaskCompleted(retry, 'ridge-survive-gust-2')).toBe(true);
+    expect(isRidgeTaskCompleted(retry, 'ridge-conserve-fuel')).toBe(true);
+    expect(isRidgeTaskCompleted(retry, 'ridge-complete-gust-challenge')).toBe(true);
   });
 });

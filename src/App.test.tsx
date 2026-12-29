@@ -262,7 +262,8 @@ describe('App menu navigation and scenes', () => {
     expect(screen.getByRole('heading', { name: 'High Ridge Hearth' })).toBeInTheDocument();
     expect(screen.getByLabelText('Charcoal Counts')).toHaveTextContent(/Bin:\s*80/i);
     expect(screen.getByLabelText('Charcoal Counts')).toHaveTextContent(/Bag:\s*15/i);
-    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/0\/10/);
+    expect(screen.getByLabelText('Task Card')).toHaveTextContent(/0\/20/);
+    expect(screen.getByLabelText('Gust Forecast Banner')).toBeInTheDocument();
     expect(screen.getByLabelText('Wind Shield Heat Status')).toHaveTextContent(
       /Exposed.*-26°C\/s/i
     );
