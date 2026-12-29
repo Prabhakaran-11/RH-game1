@@ -2,10 +2,12 @@ import {
   BoilingTubeState,
   SurveyNotebookState,
 } from '../game/campProgress';
+import { PracticalExamReport } from '../game/practicalExam';
 
 interface SurveyNotebookPanelProps {
   tubes: BoilingTubeState[];
   notebook: SurveyNotebookState;
+  examReport: PracticalExamReport | null;
   assignmentRead: boolean;
   onReadAssignment: () => void;
   onCalculateMean: () => void;
@@ -13,11 +15,14 @@ interface SurveyNotebookPanelProps {
   onEstimateElevation: () => void;
   onVerifySteps: () => void;
   onSubmitSurvey: () => void;
+  onGradeExam: () => void;
+  onRetryMissed: () => void;
 }
 
 export function SurveyNotebookPanel({
   tubes,
   notebook,
+  examReport,
   assignmentRead,
   onReadAssignment,
   onCalculateMean,
@@ -25,6 +30,8 @@ export function SurveyNotebookPanel({
   onEstimateElevation,
   onVerifySteps,
   onSubmitSurvey,
+  onGradeExam,
+  onRetryMissed,
 }: SurveyNotebookPanelProps) {
   const recordedCount = tubes.filter((t) => t.recordedReadingC !== null).length;
 
@@ -149,7 +156,62 @@ export function SurveyNotebookPanel({
         >
           {notebook.surveySubmitted ? 'Survey Submitted' : 'Submit Survey'}
         </button>
+        <button
+          type="button"
+          onClick={onGradeExam}
+          className="px-3 py-1.5 rounded-sm bg-amber-500 hover:bg-amber-400 text-stone-950 font-semibold cursor-pointer"
+        >
+          Grade Practical Exam
+        </button>
       </div>
+
+      {/* Practical Exam Report (Tasks 45–50) */}
+      {examReport && (
+        <div
+          aria-label="Practical Exam Report"
+          className="bg-stone-900/95 border border-amber-700/60 rounded-sm p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-amber-200">
+              Practical Exam: {examReport.totalScore}/100
+            </span>
+            <span className="text-amber-400 font-bold tracking-widest">
+              {'★'.repeat(examReport.stars)}
+              {'☆'.repeat(3 - examReport.stars)}
+            </span>
+          </div>
+          <div className="flex gap-3 text-[11px] text-stone-300">
+            <span>Accuracy: {examReport.accuracyScore}/40</span>
+            <span>Fuel: {examReport.fuelScore}/30</span>
+            <span>Stability: {examReport.stabilityScore}/30</span>
+          </div>
+          <ul className="space-y-0.5 text-[11px]">
+            {examReport.steps.map((s) => (
+              <li
+                key={s.id}
+                className={s.passed ? 'text-emerald-300' : 'text-amber-300'}
+              >
+                {s.passed ? '✓' : '✗'} {s.label} — {s.detail}
+              </li>
+            ))}
+          </ul>
+          {examReport.allPassed ? (
+            <p className="text-emerald-300 font-semibold text-[11px]">
+              All 6 exam tasks passed! High Ridge Hearth is now unlocked on the Survey Map.
+            </p>
+          ) : (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onRetryMissed}
+                className="px-3 py-1 rounded-sm bg-stone-800 hover:bg-stone-700 text-amber-100 border border-amber-700/50 font-semibold cursor-pointer"
+              >
+                Retry Missed Steps
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

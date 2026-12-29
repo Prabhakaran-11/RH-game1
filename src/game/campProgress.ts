@@ -10,6 +10,10 @@ import {
   elevationFromPressureIsa,
 } from './hypsometry';
 import {
+  PracticalExamReport,
+  evaluatePracticalExam,
+} from './practicalExam';
+import {
   CalibrationBath,
   ThermometerCalibrationState,
   createInitialThermometerState,
@@ -62,7 +66,13 @@ export type TaskId =
   | 'convert-antoine-pressure'
   | 'estimate-isa-elevation'
   | 'verify-notebook-steps'
-  | 'submit-camp-survey';
+  | 'submit-camp-survey'
+  | 'exam-prepare-fuel'
+  | 'exam-stabilize-heat'
+  | 'exam-run-pump'
+  | 'exam-calibrate-probe'
+  | 'exam-fresh-boil'
+  | 'exam-submit-elevation';
 
 export interface SurveyNotebookState {
   meanTempC: number | null;
@@ -112,6 +122,8 @@ export interface CampProgressState {
   boilingTubes: BoilingTubeState[];
   thermometer: ThermometerCalibrationState;
   notebook: SurveyNotebookState;
+  examReport: PracticalExamReport | null;
+  highRidgeUnlocked: boolean;
   fieldNote: string;
 }
 
@@ -179,6 +191,12 @@ export function createInitialCampProgress(): CampProgressState {
       { id: 'estimate-isa-elevation', number: 42, label: 'Estimate elevation (ISA)', completed: false },
       { id: 'verify-notebook-steps', number: 43, label: 'Review notebook steps & units', completed: false },
       { id: 'submit-camp-survey', number: 44, label: 'Submit Foothill Forge survey', completed: false },
+      { id: 'exam-prepare-fuel', number: 45, label: 'Exam: Prepare fuel', completed: false },
+      { id: 'exam-stabilize-heat', number: 46, label: 'Exam: Stabilize heat', completed: false },
+      { id: 'exam-run-pump', number: 47, label: 'Exam: Run water pump', completed: false },
+      { id: 'exam-calibrate-probe', number: 48, label: 'Exam: Calibrate probe', completed: false },
+      { id: 'exam-fresh-boil', number: 49, label: 'Exam: Record fresh boil', completed: false },
+      { id: 'exam-submit-elevation', number: 50, label: 'Exam: Submit elevation', completed: false },
     ],
     binCharcoal: INITIAL_BIN_CHARCOAL,
     bagCharcoal: INITIAL_BAG_CHARCOAL,
@@ -233,6 +251,8 @@ export function createInitialCampProgress(): CampProgressState {
       stepsVerified: false,
       surveySubmitted: false,
     },
+    examReport: null,
+    highRidgeUnlocked: false,
     fieldNote:
       'Arrived at Foothill Forge. Visit the Survey Desk on the far right to review the commission.',
   };
@@ -660,9 +680,51 @@ export function onSubmitCampSurvey(state: CampProgressState): CampProgressState 
   next = markTaskCompleted(
     next,
     'submit-camp-survey',
-    `Foothill Forge survey submitted (${Math.round(state.notebook.estimatedElevationM)} m)!`
+    `Foothill Forge survey submitted (${Math.round(state.notebook.estimatedElevationM)} m)! Grade your Practical Exam next.`
   );
   return next;
+}
+
+export function onGradePracticalExam(state: CampProgressState): CampProgressState {
+  const report = evaluatePracticalExam(state);
+  let next: CampProgressState = {
+    ...state,
+    examReport: report,
+    highRidgeUnlocked: state.highRidgeUnlocked || report.allPassed,
+  };
+
+  for (const step of report.steps) {
+    if (step.passed) {
+      next = markTaskCompleted(next, step.id);
+    }
+  }
+
+  if (report.allPassed) {
+    next = {
+      ...next,
+      fieldNote: `Practical Exam passed! Score: ${report.totalScore}/100 (${report.stars}★). High Ridge Hearth is now unlocked on the Survey Map!`,
+    };
+  } else {
+    const missed = report.missedSteps.map((s) => s.label).join(', ');
+    next = {
+      ...next,
+      fieldNote: `Practical Exam incomplete (${report.totalScore}/100). Retry missed steps: ${missed}.`,
+    };
+  }
+
+  return next;
+}
+
+export function onRetryMissedExamSteps(state: CampProgressState): CampProgressState {
+  if (!state.examReport) return state;
+  const missed = state.examReport.missedSteps.map((s) => s.label).join(', ');
+  return {
+    ...state,
+    examReport: null,
+    fieldNote: missed
+      ? `Retrying missed exam steps: ${missed}. Fix them at their stations and grade again.`
+      : state.fieldNote,
+  };
 }
 
 export function onReadHypsometerPrinciple(state: CampProgressState): CampProgressState {

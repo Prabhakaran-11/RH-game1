@@ -19,6 +19,7 @@ import {
   onConfirmSteadyHearth,
   onConvertMeanToPressure,
   onEstimateIsaElevation,
+  onGradePracticalExam,
   onLightHearth,
   onLoadHopper,
   onOpenStation,
@@ -27,6 +28,7 @@ import {
   onReadHypsometerPrinciple,
   onRecordTubeReading,
   onRefillBagFromBin,
+  onRetryMissedExamSteps,
   onSelectCalibrationBath,
   onSetAirflow,
   onSubmitCampSurvey,
@@ -100,6 +102,7 @@ export function App() {
 
   const [screen, setScreen] = useState<Screen>('title');
   const [selectedCamp, setSelectedCamp] = useState<CampId>('foothill-forge');
+  const [highRidgeUnlocked, setHighRidgeUnlocked] = useState<boolean>(false);
   const [activeStation, setActiveStation] = useState<WorkshopStation | null>(null);
   const [campProgress, setCampProgress] = useState<CampProgressState>(() =>
     createInitialCampProgress()
@@ -331,19 +334,21 @@ export function App() {
             </header>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 max-w-3xl w-full mx-auto my-auto">
-              {CAMPS.map((camp) => (
+              {CAMPS.map((camp) => {
+                const isLocked = camp.id === 'high-ridge-hearth' ? !highRidgeUnlocked : camp.locked;
+                return (
                 <button
                   key={camp.id}
                   type="button"
-                  disabled={camp.locked}
+                  disabled={isLocked}
                   onClick={() => {
-                    if (!camp.locked) {
+                    if (!isLocked) {
                       setSelectedCamp(camp.id);
                       setScreen('camp');
                     }
                   }}
                   className={`text-left p-5 rounded-sm border transition ${
-                    camp.locked
+                    isLocked
                       ? 'bg-stone-900/70 border-stone-700/60 text-stone-400 cursor-not-allowed opacity-75'
                       : 'bg-stone-900/90 border-amber-500/70 hover:bg-stone-800/95 text-amber-50 shadow-lg cursor-pointer'
                   }`}
@@ -352,17 +357,18 @@ export function App() {
                     <h3 className="text-xl font-serif font-bold">{camp.name}</h3>
                     <span
                       className={`text-xs uppercase tracking-wider px-2 py-0.5 rounded-sm font-semibold ${
-                        camp.locked
+                        isLocked
                           ? 'bg-stone-800 text-stone-400'
                           : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                       }`}
                     >
-                      {camp.locked ? 'Locked' : 'Available'}
+                      {isLocked ? 'Locked' : 'Available'}
                     </span>
                   </div>
                   <p className="mt-2 text-sm text-stone-300">{camp.subtitle}</p>
                 </button>
-              ))}
+                );
+              })}
             </div>
 
             <footer className="text-center text-xs text-stone-400">
@@ -489,6 +495,7 @@ export function App() {
                   <SurveyNotebookPanel
                     tubes={campProgress.boilingTubes}
                     notebook={campProgress.notebook}
+                    examReport={campProgress.examReport}
                     assignmentRead={isTaskCompleted(campProgress, 'read-assignment')}
                     onReadAssignment={() =>
                       setCampProgress((prev) => onReadAssignment(prev))
@@ -507,6 +514,18 @@ export function App() {
                     }
                     onSubmitSurvey={() =>
                       setCampProgress((prev) => onSubmitCampSurvey(prev))
+                    }
+                    onGradeExam={() =>
+                      setCampProgress((prev) => {
+                        const next = onGradePracticalExam(prev);
+                        if (next.highRidgeUnlocked) {
+                          setHighRidgeUnlocked(true);
+                        }
+                        return next;
+                      })
+                    }
+                    onRetryMissed={() =>
+                      setCampProgress((prev) => onRetryMissedExamSteps(prev))
                     }
                   />
                 )}

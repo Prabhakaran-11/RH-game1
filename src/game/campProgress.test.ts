@@ -19,6 +19,7 @@ import {
   onConfirmSteadyHearth,
   onConvertMeanToPressure,
   onEstimateIsaElevation,
+  onGradePracticalExam,
   onLightHearth,
   onLoadHopper,
   onOpenStation,
@@ -27,6 +28,7 @@ import {
   onReadHypsometerPrinciple,
   onRecordTubeReading,
   onRefillBagFromBin,
+  onRetryMissedExamSteps,
   onSelectCalibrationBath,
   onSetAirflow,
   onSubmitCampSurvey,
@@ -38,9 +40,10 @@ import {
 } from './campProgress';
 
 describe('campProgress', () => {
-  it('starts with 44 incomplete tasks, 100 bin charcoal, 20 bag charcoal, 40-unit hopper, and 3000 mL water tank', () => {
+  it('starts with 50 incomplete tasks, 100 bin charcoal, 20 bag charcoal, 40-unit hopper, and 3000 mL water tank', () => {
     const state = createInitialCampProgress();
-    expect(state.tasks).toHaveLength(44);
+    expect(state.tasks).toHaveLength(50);
+    expect(state.highRidgeUnlocked).toBe(false);
     expect(state.tasks.every((t) => !t.completed)).toBe(true);
     expect(state.waterTankMl).toBe(INITIAL_WATER_TANK_ML);
     expect(state.boilingTubes).toHaveLength(3);
@@ -326,5 +329,68 @@ describe('campProgress', () => {
     state = onSubmitCampSurvey(state);
     expect(state.notebook.surveySubmitted).toBe(true);
     expect(isTaskCompleted(state, 'submit-camp-survey')).toBe(true);
+  });
+
+  it('grades practical exam (tasks 45-50) on actual instrument values, supports retry, scores /100 + stars, and unlocks High Ridge Hearth only when all 6 pass', () => {
+    let state = createInitialCampProgress();
+
+    // Grading before completing instruments fails and keeps High Ridge Hearth locked
+    state = onGradePracticalExam(state);
+    expect(state.examReport?.allPassed).toBe(false);
+    expect(state.examReport?.stars).toBe(0);
+    expect(state.examReport?.missedSteps.length).toBe(6);
+    expect(state.highRidgeUnlocked).toBe(false);
+
+    // Retry missed steps clears report
+    state = onRetryMissedExamSteps(state);
+    expect(state.examReport).toBeNull();
+
+    // Perform all 6 real instrument steps
+    state = onCollectCharcoal(state);
+    state = onLoadHopper(state, 40);
+    state = onLightHearth(state);
+    state = onSetAirflow(state, 'medium');
+    while (state.hearthTemp < TARGET_BAND_MIN) {
+      state = onPumpBellows(state);
+    }
+    state = onUpdateGearFrame(state, {
+      slot1: 12,
+      slot2: 24,
+      slot3Optional: null,
+      slot4Output: 36,
+      wireConnected: true,
+    });
+    state = onAdjustZeroOffset(state, 1.4);
+    state = onAdjustScaleFactor(state, 0.966);
+    state = onAcceptCalibration(state);
+
+    state = onToggleTubeValve(state, 'tube-1');
+    state = onToggleTubeValve(state, 'tube-2');
+    state = onToggleTubeValve(state, 'tube-3');
+    for (let i = 0; i < 22; i++) {
+      state = stepHearthSimulation(state, 0.5);
+    }
+    state = onRecordTubeReading(state, 'tube-1');
+    state = onRecordTubeReading(state, 'tube-2');
+    state = onRecordTubeReading(state, 'tube-3');
+    state = onCalculateMeanTemp(state);
+    state = onConvertMeanToPressure(state);
+    state = onEstimateIsaElevation(state);
+    state = onVerifyNotebookSteps(state);
+    state = onSubmitCampSurvey(state);
+
+    // Grade exam now -> all 6 pass, 3 stars, High Ridge Hearth unlocked!
+    state = onGradePracticalExam(state);
+    expect(state.examReport?.allPassed).toBe(true);
+    expect(state.examReport?.totalScore).toBeGreaterThanOrEqual(90);
+    expect(state.examReport?.totalScore).toBeLessThanOrEqual(100);
+    expect(state.examReport?.stars).toBe(3);
+    expect(state.highRidgeUnlocked).toBe(true);
+    expect(isTaskCompleted(state, 'exam-prepare-fuel')).toBe(true);
+    expect(isTaskCompleted(state, 'exam-stabilize-heat')).toBe(true);
+    expect(isTaskCompleted(state, 'exam-run-pump')).toBe(true);
+    expect(isTaskCompleted(state, 'exam-calibrate-probe')).toBe(true);
+    expect(isTaskCompleted(state, 'exam-fresh-boil')).toBe(true);
+    expect(isTaskCompleted(state, 'exam-submit-elevation')).toBe(true);
   });
 });
